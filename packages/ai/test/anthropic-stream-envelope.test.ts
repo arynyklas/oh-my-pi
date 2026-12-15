@@ -880,7 +880,12 @@ describe("anthropic stream envelope handling", () => {
 			expect(result.stopReason).toBe("error");
 			const errorMessage = result.errorMessage ?? "";
 			if (truncationParts) for (const part of truncationParts) expect(errorMessage).toContain(part);
-			else expect(errorMessage).toBe(`Anthropic stream error (${error.type}): ${error.message}`);
+			else if (attempts > 1) {
+				// Fork appends ` [<N> attempts over <duration>]` after provider retries.
+				const expectedPrefix = `Anthropic stream error (${error.type}): ${error.message}`;
+				expect(errorMessage).toStartWith(`${expectedPrefix} [${attempts} attempts over `);
+				expect(errorMessage).toEndWith("]");
+			} else expect(errorMessage).toBe(`Anthropic stream error (${error.type}): ${error.message}`);
 			expect(AIError.isStreamEnvelopeErrorText(errorMessage)).toBe(Boolean(truncationParts));
 			expect(AIError.isStreamEnvelopeTruncationText(errorMessage)).toBe(Boolean(truncationParts));
 			expect(result.errorStatus).toBe(status);

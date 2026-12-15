@@ -107,4 +107,83 @@ describe("large session parsing", () => {
 		expect(offset).toBe(size);
 		expect(seen).toEqual(Array.from({ length: 256 }, (_, i) => `assistant-${i}`));
 	});
+
+	it("carries inheritedThrough across chunk boundaries on a reset-fork transcript", async () => {
+		const dir = path.join(getSessionsDir(), "--tmp--large-session");
+		await fs.mkdir(dir, { recursive: true });
+		const forkFile = path.join(dir, "reset-fork-chunked.jsonl");
+		const pad = "x".repeat(400);
+		const assistant = (id: string, parentId: string, text: string) =>
+			JSON.stringify({
+				type: "message",
+				id,
+				parentId,
+				timestamp: "2026-06-28T00:00:01.000Z",
+				message: {
+					role: "assistant",
+					content: [{ type: "text", text }],
+					api: "openai-responses",
+					provider: "openai",
+					model: "gpt-5.4",
+					usage: {
+						input: 10,
+						output: 5,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 15,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason: "stop",
+					timestamp: 1_750_000_000_000,
+				},
+			});
+		const user = (id: string, parentId: string | null, content: string) =>
+			JSON.stringify({
+				type: "message",
+				id,
+				parentId,
+				timestamp: "2026-06-28T00:00:00.000Z",
+				message: { role: "user", content, timestamp: 1_750_000_000_000 },
+			});
+		const lines = [
+			JSON.stringify({
+				type: "session",
+				version: 3,
+				id: "fork-chunked",
+				timestamp: "2026-06-28T00:00:00.000Z",
+				cwd: "/tmp",
+				parentSession: path.join(dir, "parent.jsonl"),
+				inheritedThroughEntryId: "inherited-a2",
+			}),
+			user("inherited-u1", null, `q1 ${pad}`),
+			assistant("inherited-a1", "inherited-u1", `r1 ${pad}`),
+			user("inherited-u2", "inherited-a1", `q2 ${pad}`),
+			assistant("inherited-a2", "inherited-u2", `r2 ${pad}`),
+			user("own-u3", "inherited-a2", "q3"),
+			assistant("own-a3", "own-u3", "r3"),
+		];
+		await Bun.write(forkFile, `${lines.join("\n")}\n`);
+
+		const p1 = await parseSessionFile(forkFile, { maxBytes: 900 });
+		expect(p1.done).toBe(false);
+		expect(p1.stats).toEqual([]);
+		expect(p1.userStats).toEqual([]);
+		expect(p1.parserState?.inheritedThrough).toBe("inherited-a2");
+
+		const collectedStats: string[] = [];
+		const collectedUsers: string[] = [];
+		let current = p1;
+		while (!current.done) {
+			current = await parseSessionFile(forkFile, {
+				fromOffset: current.newOffset,
+				state: current.parserState,
+				maxBytes: 900,
+			});
+			collectedStats.push(...current.stats.map(s => s.entryId));
+			collectedUsers.push(...current.userStats.map(u => u.entryId));
+		}
+		expect(current.parserState?.inheritedThrough).toBeUndefined();
+		expect(collectedStats).toEqual(["own-a3"]);
+		expect(collectedUsers).toEqual(["own-u3"]);
+	});
 });

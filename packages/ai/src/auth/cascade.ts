@@ -647,6 +647,7 @@ export class KeyCascade implements KeysApi {
 					this.#deps.affinity.recordSelection(provider, sessionId, "oauth", index, sessionBasis, {
 						...this.#deps.pins.classifyAccountSelection(provider, index, {
 							providerKey: providerTypeKey(provider, "oauth"),
+							blockScopes: oauthResolved.blockScopes,
 						}),
 					});
 					const defaultCredentialId = this.#deps.pins.getDefaultAccountCredentialId(provider);
@@ -655,7 +656,12 @@ export class KeyCascade implements KeysApi {
 						sessionId === undefined ||
 						this.#deps.affinity.permits(provider, sessionId, defaultCredentialId);
 					if (defaultServesSession) {
-						this.#deps.pins.noteDefaultAccountSelection(provider, sessionId, credentialId);
+						this.#deps.pins.noteDefaultAccountSelection(
+							provider,
+							sessionId,
+							credentialId,
+							oauthResolved.blockScopes,
+						);
 					}
 				}
 			}

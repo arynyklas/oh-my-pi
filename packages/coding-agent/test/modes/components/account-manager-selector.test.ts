@@ -5,6 +5,11 @@ import {
 	type AccountManagerOptions,
 	AccountManagerSelectorComponent,
 } from "@oh-my-pi/pi-coding-agent/modes/components/account-manager-selector";
+import { AccountManagerSelector } from "../../../src/ui/overlays/panels/account-manager-selector";
+import { createRoot, effect, resolveChildren } from "@oh-my-pi/pi-tui";
+import { bubbleKey } from "@oh-my-pi/pi-tui/dispatch";
+import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
+import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { toSessionPinAccounts } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/session-pin";
 import type { SessionPinAccount } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/session-account-selector";
@@ -256,5 +261,89 @@ describe("AccountManagerSelectorComponent", () => {
 		expect(harness.content().some(line => line.includes("is no longer"))).toBe(false);
 		harness.component.handleInput(ENTER);
 		expect(harness.defaults).toEqual([second.label, accountAt(harness, 2).label]);
+	});
+});
+
+describe("AccountManagerSelector reactive overlay", () => {
+	it("paints inside a titled box, repaints reactively on key input, and updates its native text child", () => {
+		const accounts = toSessionPinAccounts(STORED_ACCOUNTS);
+		let defaultId: number | undefined = accounts[0]!.credentialId;
+		let cleared = 0;
+		let cancelled = 0;
+		const moves: Array<[number, -1 | 1]> = [];
+		const env = staticEnvironment(currentTheme());
+
+		createRoot(dispose => {
+			try {
+				const nodes = resolveChildren(() =>
+					AccountManagerSelector({
+						providerName: "Anthropic",
+						credentialSource: "oauth",
+						accounts: () => accounts,
+						events: () => [],
+						quotaFor: () => undefined,
+						isDefault: account => account.credentialId === defaultId,
+						priorityRank: () => undefined,
+						onSetDefault: account => {
+							defaultId = account.credentialId;
+							return { message: `Default set to ${account.label}`, tone: "info" };
+						},
+						onClearDefault: () => {
+							cleared++;
+							defaultId = undefined;
+							return { message: "Cleared default", tone: "info" };
+						},
+						onMove: (account, delta) => {
+							moves.push([account.credentialId, delta]);
+							return { message: `Moved ${account.label}`, tone: "info" };
+						},
+						onCancel: () => {
+							cancelled++;
+						},
+					}),
+				)();
+				const root = nodes[0]!;
+				expect(paintNode(env, root, 4).rows).toEqual([]);
+
+				let paintCount = 0;
+				let rows: string[] = [];
+				effect(() => {
+					paintCount++;
+					rows = paintNode(env, root, 80).rows.map(line => Bun.stripANSI(line));
+				});
+				expect(paintCount).toBe(1);
+				expect(rows[0]).toContain("Accounts — Anthropic");
+				expect(rows.some(line => line.includes("second@example.com") && line.includes("active"))).toBe(true);
+
+				const press = (raw: string): boolean => {
+					const key = decodeKey(raw, { kitty: false, backspaceIsCtrl: false });
+					if (!key) throw new Error(`Failed to decode key: ${JSON.stringify(raw)}`);
+					return bubbleKey([root], key);
+				};
+
+				expect(press(DOWN)).toBe(true);
+				expect(paintCount).toBe(2);
+				expect(press(ENTER)).toBe(true);
+				expect(paintCount).toBe(3);
+				expect(defaultId).toBe(accounts[2]!.credentialId);
+				expect(rows.some(line => line.includes("Default set to third@example.com"))).toBe(true);
+
+				expect(press(SHIFT_UP)).toBe(true);
+				expect(moves).toEqual([[accounts[2]!.credentialId, -1]]);
+
+				expect(press("d")).toBe(true);
+				expect(cleared).toBe(1);
+				expect(defaultId).toBeUndefined();
+
+				const textChild = root.children()[0]!;
+				const nativeText = (textChild.props() as { text?: string }).text ?? "";
+				expect(nativeText).toContain("Cleared default");
+
+				expect(press("\x1b")).toBe(true);
+				expect(cancelled).toBe(1);
+			} finally {
+				dispose();
+			}
+		});
 	});
 });

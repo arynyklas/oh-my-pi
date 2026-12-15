@@ -75,6 +75,8 @@ export type OAuthResolutionResult = {
 	credentialId?: number;
 	/** Whether the chosen account offers the request's service tier, when the request named one and something reports it. */
 	serviceTierOffered?: boolean;
+	/** Request block scopes evaluated during selection, for callers that defer affinity recording. */
+	blockScopes?: readonly string[];
 };
 
 /** What decides whether a credential offers the service tier a request asked for. */
@@ -93,6 +95,7 @@ type ResolvedOAuthSelection = {
 	credential: OAuthCredential;
 	credentialId: number;
 	serviceTierOffered?: boolean;
+	blockScopes?: readonly string[];
 };
 
 /** How {@link CredentialSelector.resolveOAuthMode} scopes candidate evaluation. */
@@ -1648,7 +1651,13 @@ export class CredentialSelector {
 					);
 				}
 			}
-			return { apiKey: result.apiKey, credential: updated, credentialId };
+			const resolvedBlockScopes = blockScopes ?? (blockScope !== undefined ? [blockScope] : undefined);
+			return {
+				apiKey: result.apiKey,
+				credential: updated,
+				credentialId,
+				...(resolvedBlockScopes ? { blockScopes: resolvedBlockScopes } : {}),
+			};
 		} catch (error) {
 			const errorMsg = String(error);
 			// Only remove credentials for definitive auth failures

@@ -255,4 +255,44 @@ describe("AuthStorage providers.defaultAccount", () => {
 		expect(await resolvedCredentialId(storage, session)).toBe(bId);
 		expect(storage.consumeDefaultAccountFallover(PROVIDER, session)?.usedCredentialId).toBe(bId);
 	});
+
+	test("preserves scoped fallover notice and journal reason on service-tier OAuth requests", async () => {
+		const store = new SqliteAuthCredentialStore(new Database(":memory:"));
+		const storage = new AuthStorage(store, {
+			defaultAccounts: { anthropic: "acct-a@example.com" },
+		});
+		try {
+			await storage.credentials.set("anthropic", [
+				oauthCredential("acct-a", { email: "acct-a@example.com" }),
+				oauthCredential("acct-b", { email: "acct-b@example.com" }),
+			]);
+			await storage.credentials.reload();
+			const rows = store.listAuthCredentials("anthropic");
+			const aId = rows[0]!.id;
+			const bId = rows[1]!.id;
+			const modelId = "claude-mythos-5";
+
+			// Block the default only on the model-tier scope (`tier:mythos`), not globally.
+			await storage.limits.rotate("anthropic", "seed-session", {
+				credentialId: aId,
+				modelId,
+				error: new Error("429 rate_limit_error: This request would exceed your account's rate limit"),
+			});
+
+			const resolved = await storage.keys.getWithCredential("anthropic", "fast-session", {
+				modelId,
+				serviceTier: "priority",
+			});
+			expect(resolved?.credentialId).toBe(bId);
+			const fallover = storage.consumeDefaultAccountFallover("anthropic", "fast-session");
+			expect(fallover?.defaultCredentialId).toBe(aId);
+			expect(fallover?.usedCredentialId).toBe(bId);
+			expect(fallover?.retryAtMs).toBeGreaterThan(Date.now());
+			const events = storage.listAccountSelectionEvents({ provider: "anthropic", sessionId: "fast-session" });
+			expect(events).toHaveLength(1);
+			expect(events[0]?.reason).toBe("fallover-blocked");
+		} finally {
+			storage.close();
+		}
+	});
 });
