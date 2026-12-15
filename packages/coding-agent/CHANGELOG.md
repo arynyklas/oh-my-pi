@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [19.6.1-fork.2] - 2026-12-15
+
+### Fixed
+
+- Service-tier (`/fast`) OAuth requests now preserve the request's scoped block checks when recording deferred session affinity, so a model-tier-blocked default account still emits its fallover warning and records `fallover-blocked` in `/account`'s session log instead of `usage-ranking`.
+
 ## [19.6.1-fork.1] - 2026-12-15
 
 ### Changed

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [19.6.1-fork.2] - 2026-12-15
+
+### Fixed
+
+- `KeyCascade.resolveApiKeySelection` now passes the evaluated request `blockScopes` from `OAuthResolutionResult` into `classifyAccountSelection` and `noteDefaultAccountSelection` during deferred service-tier affinity recording, preserving scoped default-account fallover notices and `fallover-blocked` journal entries.
+
 ## [19.6.1-fork.1] - 2026-12-15
 
 ### Changed
