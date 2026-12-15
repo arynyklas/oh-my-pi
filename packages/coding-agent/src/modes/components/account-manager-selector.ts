@@ -1,10 +1,12 @@
 import type { AccountSelectionEvent } from "@oh-my-pi/pi-ai";
-import { extractPrintableText, matchesKey, Spacer, TruncatedText } from "@oh-my-pi/pi-tui";
-import type { SessionPinAccount } from "@oh-my-pi/pi-tui/overlays/session-account-selector";
-import { sanitizeStatusText } from "@oh-my-pi/pi-tui/chrome/shared";
-import { theme } from "@oh-my-pi/pi-tui/theme";
-import { matchesSelectCancel, matchesSelectDown, matchesSelectUp } from "@oh-my-pi/pi-tui/keybinding-matchers";
-import { OverlayPanel, PanelDivider } from "@oh-my-pi/pi-tui/chrome/overlay-box";
+import type { KeyEvent } from "@oh-my-pi/pi-tui";
+import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
+import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { matchesSelectCancel, selectKeyId } from "../../config/keybindings/matchers";
+import { truncateToWidth } from "../../utils/text-width";
+import { sanitizeStatusText } from "../view-model/chrome/shared";
+import type { SessionPinAccount } from "../view-model/overlays/session-account-selector";
 
 /** Accounts shown at once before the list windows around the cursor. */
 const ACCOUNT_WINDOW = 8;
@@ -68,7 +70,8 @@ function formatEventTime(atMs: number): string {
  * default, `d` clears it and Shift+↑/↓ (or `[`/`]`) rewrites the priority order;
  * the pane stays open across mutations so several edits need one invocation.
  */
-export class AccountManagerSelectorComponent extends OverlayPanel {
+export class AccountManagerSelectorComponent {
+	readonly title: string;
 	#options: AccountManagerOptions;
 	#accounts: readonly SessionPinAccount[];
 	#accountsByCredentialId = new Map<number, SessionPinAccount>();
@@ -77,41 +80,26 @@ export class AccountManagerSelectorComponent extends OverlayPanel {
 	#status: AccountManagerActionResult | undefined;
 
 	constructor(options: AccountManagerOptions) {
-		super(`Accounts — ${sanitizeStatusText(options.providerName)}`);
+		this.title = `Accounts — ${sanitizeStatusText(options.providerName)}`;
 		this.#options = options;
 		this.#accounts = options.accounts();
 		const activeIndex = this.#accounts.findIndex(account => account.active);
 		if (activeIndex >= 0) this.#selectedIndex = activeIndex;
-		this.#update();
+		this.#syncAccounts();
 	}
 
 	get selectedAccount(): SessionPinAccount | undefined {
 		return this.#accounts[this.#selectedIndex];
 	}
 
-	#line(text: string): void {
-		this.addChild(new TruncatedText(text, 0, 0));
-	}
-
-	#accountRow(account: SessionPinAccount, index: number): void {
-		const selected = index === this.#selectedIndex;
-		const rank = this.#options.priorityRank(account);
-		const label = sanitizeStatusText(account.label);
-		const markers: string[] = [];
-		if (account.active) markers.push(theme.fg("success", `${theme.status.success} active`));
-		if (this.#options.isDefault(account)) markers.push(theme.fg("accent", "★ default"));
-		if (rank !== undefined) markers.push(theme.fg("muted", `priority ${rank}`));
-		const number = `${account.position + 1}.`;
-		const head = selected
-			? `${theme.fg("accent", `${theme.nav.cursor} `)}${theme.fg("accent", `${number} ${label}`)}`
-			: `  ${number} ${label}`;
-		this.#line(markers.length > 0 ? `${head}  ${markers.join("  ")}` : head);
-
-		const quota = this.#options.quotaFor(account);
-		if (quota) this.#line(theme.fg("dim", `      ${sanitizeStatusText(quota)}`));
-		if (account.active) {
-			this.#line(theme.fg("dim", "      in use by this session"));
+	#syncAccounts(): readonly SessionPinAccount[] {
+		const accounts = this.#options.accounts();
+		this.#accounts = accounts;
+		this.#accountsByCredentialId = new Map(accounts.map(account => [account.credentialId, account]));
+		if (accounts.length > 0) {
+			this.#selectedIndex = Math.max(0, Math.min(this.#selectedIndex, accounts.length - 1));
 		}
+		return accounts;
 	}
 
 	#eventLabel(credentialId: number | undefined, email?: string, accountId?: string): string {
@@ -122,46 +110,18 @@ export class AccountManagerSelectorComponent extends OverlayPanel {
 		return fallback ? sanitizeStatusText(fallback) : `#${credentialId}`;
 	}
 
-	#logPane(): void {
-		const events = this.#options.events();
-		this.addChild(new PanelDivider());
-		if (!this.#showLog) {
-			const count = events.length;
-			this.#line(
-				theme.fg(
-					"muted",
-					count === 0
-						? "Session account changes: none — l to expand"
-						: `Session account changes: ${count} — l to expand`,
-				),
-			);
-			return;
-		}
-		this.#line(theme.fg("muted", theme.bold("Session account changes")));
-		if (events.length === 0) {
-			this.#line(theme.fg("dim", "  No account changes this session."));
-			return;
-		}
-		// AuthStorage hands back oldest-first; the newest switch is the one the
-		// user is trying to explain, so it leads.
-		const newestFirst = [...events].reverse();
-		const shown = newestFirst.slice(0, EVENT_WINDOW);
-		for (const { origin, event } of shown) {
-			const from = this.#eventLabel(event.previousCredentialId);
-			const to = this.#eventLabel(event.credentialId, event.email, event.accountId);
-			const head = `  ${formatEventTime(event.atMs)} ${sanitizeStatusText(event.provider)} ${sanitizeStatusText(origin)}  ${from} → ${to}`;
-			this.#line(`${theme.fg("dim", head)}  ${theme.fg("muted", sanitizeStatusText(event.reason))}`);
-			if (event.detail) this.#line(theme.fg("dim", `           ${sanitizeStatusText(event.detail)}`));
-		}
-		const hidden = newestFirst.length - shown.length;
-		if (hidden > 0) this.#line(theme.fg("dim", `  +${hidden} older change${hidden === 1 ? "" : "s"}`));
-	}
-
-	#update(): void {
-		this.clear();
+	/** Render the panel body rows for terminal width `width`. */
+	renderContent(width: number, theme: Theme = currentTheme()): string[] {
+		const rows: string[] = [];
+		const pushLine = (text: string): void => {
+			rows.push(truncateToWidth(text, Math.max(1, width)));
+		};
+		const pushDivider = (): void => {
+			rows.push(theme.fg("dim", theme.symbols.box.horizontal.repeat(Math.max(0, width))));
+		};
 
 		const source = this.#options.credentialSource;
-		this.#line(
+		pushLine(
 			theme.fg(
 				"muted",
 				source
@@ -169,15 +129,14 @@ export class AccountManagerSelectorComponent extends OverlayPanel {
 					: "credentials from stored OAuth logins (/login adds more)",
 			),
 		);
-		this.addChild(new Spacer(1));
+		rows.push("");
 
-		const accounts = this.#options.accounts();
-		this.#accounts = accounts;
-		this.#accountsByCredentialId = new Map(accounts.map(account => [account.credentialId, account]));
+		const accounts = this.#syncAccounts();
 		const total = accounts.length;
-		if (total > 0) this.#selectedIndex = Math.max(0, Math.min(this.#selectedIndex, total - 1));
+		const successIcon = theme.symbols.symbol("status.success");
+		const cursorIcon = theme.symbols.symbol("nav.cursor");
 		if (total === 0) {
-			this.#line(theme.fg("dim", "No stored OAuth accounts for this provider."));
+			pushLine(theme.fg("dim", "No stored OAuth accounts for this provider."));
 		} else {
 			const start =
 				total <= ACCOUNT_WINDOW
@@ -186,27 +145,77 @@ export class AccountManagerSelectorComponent extends OverlayPanel {
 			const end = Math.min(start + ACCOUNT_WINDOW, total);
 			for (let index = start; index < end; index++) {
 				const account = accounts[index];
-				if (account) this.#accountRow(account, index);
+				if (!account) continue;
+				const selected = index === this.#selectedIndex;
+				const rank = this.#options.priorityRank(account);
+				const label = sanitizeStatusText(account.label);
+				const markers: string[] = [];
+				if (account.active) markers.push(theme.fg("success", `${successIcon} active`));
+				if (this.#options.isDefault(account)) markers.push(theme.fg("accent", "★ default"));
+				if (rank !== undefined) markers.push(theme.fg("muted", `priority ${rank}`));
+				const number = `${account.position + 1}.`;
+				const head = selected
+					? `${theme.fg("accent", `${cursorIcon} `)}${theme.fg("accent", `${number} ${label}`)}`
+					: `  ${number} ${label}`;
+				pushLine(markers.length > 0 ? `${head}  ${markers.join("  ")}` : head);
+
+				const quota = this.#options.quotaFor(account);
+				if (quota) pushLine(theme.fg("dim", `      ${sanitizeStatusText(quota)}`));
+				if (account.active) {
+					pushLine(theme.fg("dim", "      in use by this session"));
+				}
 			}
 			if (total > ACCOUNT_WINDOW) {
-				this.#line(theme.fg("dim", `showing ${start + 1}-${end} of ${total}`));
+				pushLine(theme.fg("dim", `showing ${start + 1}-${end} of ${total}`));
 			}
 		}
 
-		this.#logPane();
+		const events = this.#options.events();
+		pushDivider();
+		if (!this.#showLog) {
+			const count = events.length;
+			pushLine(
+				theme.fg(
+					"muted",
+					count === 0
+						? "Session account changes: none — l to expand"
+						: `Session account changes: ${count} — l to expand`,
+				),
+			);
+		} else {
+			pushLine(theme.style("muted strong", "Session account changes"));
+			if (events.length === 0) {
+				pushLine(theme.fg("dim", "  No account changes this session."));
+			} else {
+				// AuthStorage hands back oldest-first; the newest switch is the one the
+				// user is trying to explain, so it leads.
+				const newestFirst = [...events].reverse();
+				const shown = newestFirst.slice(0, EVENT_WINDOW);
+				for (const { origin, event } of shown) {
+					const from = this.#eventLabel(event.previousCredentialId);
+					const to = this.#eventLabel(event.credentialId, event.email, event.accountId);
+					const head = `  ${formatEventTime(event.atMs)} ${sanitizeStatusText(event.provider)} ${sanitizeStatusText(origin)}  ${from} → ${to}`;
+					pushLine(`${theme.fg("dim", head)}  ${theme.fg("muted", sanitizeStatusText(event.reason))}`);
+					if (event.detail) pushLine(theme.fg("dim", `           ${sanitizeStatusText(event.detail)}`));
+				}
+				const hidden = newestFirst.length - shown.length;
+				if (hidden > 0) pushLine(theme.fg("dim", `  +${hidden} older change${hidden === 1 ? "" : "s"}`));
+			}
+		}
 
-		this.addChild(new PanelDivider());
-		this.#line(theme.fg("muted", KEY_HINT));
+		pushDivider();
+		pushLine(theme.fg("muted", KEY_HINT));
 		const status = this.#status;
 		if (status) {
 			const color = status.tone === "error" ? "error" : status.tone === "warning" ? "warning" : "success";
-			this.#line(theme.fg(color, sanitizeStatusText(status.message)));
+			pushLine(theme.fg(color, sanitizeStatusText(status.message)));
 		}
+		return rows;
 	}
 
 	/** Re-read the live callbacks and repaint (after an external mutation). */
 	refresh(): void {
-		this.#update();
+		this.#syncAccounts();
 		this.#options.requestRender();
 	}
 
@@ -221,56 +230,67 @@ export class AccountManagerSelectorComponent extends OverlayPanel {
 		this.#apply(this.#options.onMove(account, delta));
 	}
 
-	handleInput(keyData: string): void {
-		if (matchesSelectCancel(keyData)) {
+	/** Handle a parsed key event from the reactive overlay shell. */
+	handleKey(key: KeyEvent): boolean {
+		if (key.kind === "release") return false;
+		if (matchesSelectCancel(key)) {
 			this.#options.onCancel();
-			return;
+			return true;
 		}
-		if (matchesKey(keyData, "shift+up")) {
+		if (key.id === "shift+up") {
 			this.#move(-1);
-			return;
+			return true;
 		}
-		if (matchesKey(keyData, "shift+down")) {
+		if (key.id === "shift+down") {
 			this.#move(1);
-			return;
+			return true;
 		}
-		if (matchesSelectUp(keyData)) {
+		const selectId = selectKeyId(key);
+		if (selectId === "up") {
 			const total = this.#accounts.length;
 			if (total > 0) this.#selectedIndex = this.#selectedIndex === 0 ? total - 1 : this.#selectedIndex - 1;
 			this.#status = undefined;
 			this.refresh();
-			return;
+			return true;
 		}
-		if (matchesSelectDown(keyData)) {
+		if (selectId === "down") {
 			const total = this.#accounts.length;
 			if (total > 0) this.#selectedIndex = this.#selectedIndex === total - 1 ? 0 : this.#selectedIndex + 1;
 			this.#status = undefined;
 			this.refresh();
-			return;
+			return true;
 		}
-		if (matchesKey(keyData, "enter") || matchesKey(keyData, "return") || keyData === "\n") {
+		if (selectId === "confirm" || key.id === "enter" || key.id === "return") {
 			const account = this.selectedAccount;
-			if (!account) return;
-			this.#apply(this.#options.onSetDefault(account));
-			return;
+			if (account) this.#apply(this.#options.onSetDefault(account));
+			return true;
 		}
-		const printable = extractPrintableText(keyData);
-		if (printable === "[") {
+		const text = key.text;
+		if (text === "[") {
 			this.#move(-1);
-			return;
+			return true;
 		}
-		if (printable === "]") {
+		if (text === "]") {
 			this.#move(1);
-			return;
+			return true;
 		}
-		if (printable === "d") {
+		if (text === "d") {
 			this.#apply(this.#options.onClearDefault());
-			return;
+			return true;
 		}
-		if (printable === "l") {
+		if (text === "l") {
 			this.#showLog = !this.#showLog;
 			this.#status = undefined;
 			this.refresh();
+			return true;
+		}
+		return false;
+	}
+
+	/** Handle raw terminal key bytes (used by tests). */
+	handleInput(keyData: string): void {
+		for (const event of decodeInput(keyData)) {
+			if (event.type === "key") this.handleKey(event.key);
 		}
 	}
 }

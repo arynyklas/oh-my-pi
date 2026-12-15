@@ -5,12 +5,13 @@ import {
 	type AccountManagerOptions,
 	AccountManagerSelectorComponent,
 } from "@oh-my-pi/pi-coding-agent/modes/components/account-manager-selector";
-import { initTheme, theme } from "@oh-my-pi/pi-tui/theme";
+import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { toSessionPinAccounts } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/session-pin";
-import type { SessionPinAccount } from "@oh-my-pi/pi-tui/overlays/session-account-selector";
+import type { SessionPinAccount } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/session-account-selector";
+import { initTheme } from "../../../src/ui/theme/service";
 
-beforeAll(async () => {
-	await initTheme();
+beforeAll(() => {
+	initTheme();
 });
 
 const WIDTH = 120;
@@ -131,7 +132,7 @@ describe("AccountManagerSelectorComponent", () => {
 
 		// The session's credential is the highlighted row and the only "active" one.
 		expect(harness.component.selectedAccount?.credentialId).toBe(12);
-		expect(rowFor(lines, second.label)).toContain(theme.nav.cursor);
+		expect(rowFor(lines, second.label)).toContain(currentTheme().symbols.symbol("nav.cursor"));
 		expect(rowFor(lines, second.label)).toContain("active");
 		expect(rowFor(lines, first.label)).not.toContain("active");
 		expect(rowFor(lines, third.label)).not.toContain("active");

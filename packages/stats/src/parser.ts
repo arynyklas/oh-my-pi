@@ -24,6 +24,7 @@ import type {
 	SessionServiceTierChangeEntry,
 	SessionTypedEntry,
 	SnapcompactCompactionStats,
+	ToolApprovalStats,
 	ToolCallStats,
 	ToolResultLink,
 	UserMessageLink,
@@ -137,6 +138,71 @@ function extractSnapcompactCompaction(
 	const ts = typeof timestamp === "string" ? Date.parse(timestamp) : Number.NaN;
 	if (!Number.isFinite(ts)) return null;
 	return { sessionFile, entryId: id, folder, timestamp: ts, tokensBefore, tokensAfter };
+}
+
+function parseApprovalTimestamp(value: unknown, fallbackEntryTimestamp?: string): number | undefined {
+	if (typeof value === "string") {
+		const parsed = Date.parse(value);
+		if (Number.isFinite(parsed)) return parsed;
+	}
+	if (typeof fallbackEntryTimestamp === "string") {
+		const parsed = Date.parse(fallbackEntryTimestamp);
+		if (Number.isFinite(parsed)) return parsed;
+	}
+	return undefined;
+}
+
+/**
+ * Extract a partial or complete tool approval record from `tool_approval_requested`
+ * or `tool_approval_resolved` custom journal entries.
+ */
+function extractToolApproval(sessionFile: string, folder: string, entry: SessionEntry): ToolApprovalStats | null {
+	if (entry.type !== "custom") return null;
+	if (!("customType" in entry) || typeof entry.customType !== "string") return null;
+	if (entry.customType !== "tool_approval_requested" && entry.customType !== "tool_approval_resolved") {
+		return null;
+	}
+	if (!("data" in entry) || !entry.data || typeof entry.data !== "object" || Array.isArray(entry.data)) {
+		return null;
+	}
+	const data = entry.data as Record<string, unknown>;
+	const entryTimestamp = "timestamp" in entry && typeof entry.timestamp === "string" ? entry.timestamp : undefined;
+	const toolCallId = typeof data.toolCallId === "string" ? data.toolCallId.trim() : "";
+	const rawToolName = typeof data.toolName === "string" ? data.toolName : "";
+	const toolName = sanitizeToolName(rawToolName);
+	if (!toolCallId || !toolName) return null;
+
+	if (entry.customType === "tool_approval_requested") {
+		const parentToolCallId =
+			typeof data.parentToolCallId === "string" && data.parentToolCallId.length > 0
+				? data.parentToolCallId
+				: undefined;
+		const approvalMode =
+			typeof data.approvalMode === "string" && data.approvalMode.length > 0 ? data.approvalMode : undefined;
+		const requestReason = typeof data.reason === "string" && data.reason.length > 0 ? data.reason : undefined;
+		return {
+			sessionFile,
+			toolCallId,
+			parentToolCallId,
+			folder,
+			toolName,
+			approvalMode,
+			requestedAt: parseApprovalTimestamp(data.requestedAt, entryTimestamp),
+			requestReason,
+		};
+	}
+
+	if (typeof data.approved !== "boolean") return null;
+	const resolveReason = typeof data.reason === "string" && data.reason.length > 0 ? data.reason : undefined;
+	return {
+		sessionFile,
+		toolCallId,
+		folder,
+		toolName,
+		approved: data.approved,
+		resolvedAt: parseApprovalTimestamp(data.resolvedAt, entryTimestamp),
+		resolveReason,
+	};
 }
 
 /**
@@ -623,7 +689,7 @@ export function parseAllSessionEntries(bytes: Uint8Array): SessionEntry[] {
 
 /**
  * Entries that start a new request below a user message rather than lead to its reply: a `/clear` and the custom
- * messages that open a user turn (a directly invoked skill, a collab peer's prompt), as pi-tui's
+ * messages that open a user turn (a directly invoked skill, a collab peer's prompt), as the coding agent's
  * `isUserTurnInitiator` defines them.
  */
 function startsNewRequest(entry: SessionEntry): boolean {
@@ -672,15 +738,205 @@ class ReplyTracker {
 	}
 }
 
-/** Cursor state recovered from a transcript prefix: the active service tier, the awaited replies and the Spotlight collector state. */
+/** `TAN_FORK_BOUNDARY_CUSTOM_TYPE` of coding-agent's session entries: a `/tan` clone's end-of-copy marker. */
+const TAN_FORK_BOUNDARY = "tan-fork-boundary";
+const TAN_FORK_BOUNDARY_BYTES = new TextEncoder().encode(TAN_FORK_BOUNDARY);
+const INHERITED_THROUGH_BYTES = new TextEncoder().encode("inheritedThroughEntryId");
+const MARKER_OVERLAP_BYTES = Math.max(TAN_FORK_BOUNDARY_BYTES.length, INHERITED_THROUGH_BYTES.length) - 1;
+
+/** Streaming byte prefilter so non-reset-fork transcripts pay no second JSON pass and flat RSS on multi-GB files. */
+async function fileContainsAny(sessionPath: string, needles: readonly Uint8Array[]): Promise<boolean> {
+	const file = Bun.file(sessionPath);
+	const size = file.size;
+	let pos = 0;
+	let tail = new Uint8Array(0);
+	while (pos < size) {
+		const chunk = await file.slice(pos, Math.min(size, pos + READ_CHUNK_BYTES)).bytes();
+		if (chunk.length === 0) break;
+		pos += chunk.length;
+		let window: Uint8Array;
+		if (tail.length > 0) {
+			window = new Uint8Array(tail.length + chunk.length);
+			window.set(tail, 0);
+			window.set(chunk, tail.length);
+		} else {
+			window = chunk;
+		}
+		const buf = Buffer.from(window.buffer, window.byteOffset, window.byteLength);
+		for (const needle of needles) {
+			if (buf.indexOf(needle) >= 0) return true;
+		}
+		const keep = Math.min(MARKER_OVERLAP_BYTES, window.length);
+		tail = keep > 0 ? window.slice(window.length - keep) : new Uint8Array(0);
+	}
+	return false;
+}
+
+/**
+ * The last entry of a reset fork's inherited prefix: the header's `SessionHeader.inheritedThroughEntryId`,
+ * else, for a `/tan` clone written before that marker, the entry before its last `tan-fork-boundary` (the
+ * clone appends the boundary right after the entries it copied). The last boundary counts whatever session
+ * id it carries: a file derived from such a clone (an ordinary fork or copy) keeps the clone's boundary and
+ * id under a new header, and everything before it is still an ancestor's copied prefix.
+ *
+ * Undefined for any other transcript, and for a header marker naming an entry the file does not hold: the
+ * prefix then fails open, as coding-agent's `inheritedMarkerWithin` does, instead of suppressing every row
+ * of the session. Session files are written atomically, so a full read holds the marked entry if it exists.
+ */
+/** Walk JSONL lines in an already-loaded buffer, returning the byte offset past the last `\n`. */
+function scanBytesLines(bytes: Uint8Array, visit: (line: Uint8Array) => boolean): number {
+	let pos = 0;
+	let read = 0;
+	while (pos < bytes.length) {
+		const nl = bytes.indexOf(LF, pos);
+		if (nl === -1) {
+			const tail = bytes.subarray(pos);
+			if (tail.length > 0) visit(tail);
+			return read;
+		}
+		if (!visit(bytes.subarray(pos, nl))) return read;
+		read = nl + 1;
+		pos = nl + 1;
+	}
+	return read;
+}
+
+/** In-memory equivalent of {@link findInheritedPrefixEnd} when the whole transcript is already buffered. */
+function inheritedPrefixEndFromBytes(bytes: Uint8Array): string | undefined {
+	const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	if (buf.indexOf(INHERITED_THROUGH_BYTES) < 0 && buf.indexOf(TAN_FORK_BOUNDARY_BYTES) < 0) {
+		return undefined;
+	}
+	let marker: string | undefined;
+	let markerFound = false;
+	let previous: string | undefined;
+	let legacy: string | undefined;
+	scanBytesLines(bytes, line => {
+		const entry = parseJsonLine(line);
+		if (!entry) return true;
+		if (entry.type === "session") {
+			const through = "inheritedThroughEntryId" in entry ? entry.inheritedThroughEntryId : undefined;
+			if (typeof through === "string") marker = through;
+			return true;
+		}
+		if (entry.type === "custom" && "customType" in entry && entry.customType === TAN_FORK_BOUNDARY) {
+			legacy = previous;
+			return true;
+		}
+		if ("id" in entry && typeof entry.id === "string") {
+			previous = entry.id;
+			if (entry.id === marker) markerFound = true;
+		}
+		return true;
+	});
+	if (marker === undefined) return legacy;
+	return markerFound ? marker : undefined;
+}
+
+async function findInheritedPrefixEnd(sessionPath: string): Promise<string | undefined> {
+	if (!(await fileContainsAny(sessionPath, [INHERITED_THROUGH_BYTES, TAN_FORK_BOUNDARY_BYTES]))) {
+		return undefined;
+	}
+	let marker: string | undefined;
+	let markerFound = false;
+	let previous: string | undefined;
+	let legacy: string | undefined;
+	await scanSessionLines(sessionPath, 0, Number.POSITIVE_INFINITY, line => {
+		const entry = parseJsonLine(line);
+		if (!entry) return true;
+		if (entry.type === "session") {
+			const through = "inheritedThroughEntryId" in entry ? entry.inheritedThroughEntryId : undefined;
+			if (typeof through === "string") marker = through;
+			return true;
+		}
+		if (entry.type === "custom" && "customType" in entry && entry.customType === TAN_FORK_BOUNDARY) {
+			legacy = previous;
+			return true;
+		}
+		if ("id" in entry && typeof entry.id === "string") {
+			previous = entry.id;
+			if (entry.id === marker) markerFound = true;
+		}
+		return true;
+	});
+	if (marker === undefined) return legacy;
+	return markerFound ? marker : undefined;
+}
+
+/** A transcript's header identity, and whether it is a reset fork ({@link readResetFork}). */
+export interface ResetForkHeader {
+	id?: string;
+	parentSession?: string;
+	resetFork: boolean;
+}
+
+/**
+ * Read `sessionPath`'s header identity and whether the file can hold a reset fork's inherited prefix
+ * ({@link findInheritedPrefixEnd}): a header marker, or a legacy `/tan` boundary in a file whose header names a
+ * parent. Only a file whose header names a parent, and has no marker, reads past its header line. Null for a
+ * file without a header or one that cannot be read: the upgrade scan skips what it cannot re-parse anyway.
+ */
+export async function readResetFork(sessionPath: string): Promise<ResetForkHeader | null> {
+	try {
+		const box: { header: SessionEntry | null } = { header: null };
+		await scanSessionLines(sessionPath, 0, Number.POSITIVE_INFINITY, line => {
+			box.header = parseJsonLine(line);
+			// `SessionManager` writes a fixed-width title slot ahead of the header line.
+			return box.header?.type === "title";
+		});
+		const { header } = box;
+		if (header?.type !== "session") return null;
+		const id = "id" in header && typeof header.id === "string" ? header.id : undefined;
+		const parentSession =
+			"parentSession" in header && typeof header.parentSession === "string" ? header.parentSession : undefined;
+		let resetFork = "inheritedThroughEntryId" in header && typeof header.inheritedThroughEntryId === "string";
+		if (!resetFork && parentSession !== undefined) {
+			resetFork = await fileContainsAny(sessionPath, [TAN_FORK_BOUNDARY_BYTES]);
+		}
+		return { id, parentSession, resetFork };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Tracks a reset fork's inherited prefix ({@link findInheritedPrefixEnd}): the model calls the fork copied
+ * from its parent. They are the parent's calls, so they become no request rows here. Fork copies keep
+ * their entry ids, so the parent's own rows win regardless of which file syncs first. A tail read never
+ * has one: the fork writes its whole prefix when it creates the file, so the full read before it passed
+ * the prefix's end (a multi-chunk read of a giant reset fork persists `#through` until passed).
+ */
+class InheritedPrefix {
+	#through: string | undefined;
+
+	/** `through`: the {@link findInheritedPrefixEnd} of the transcript, read from its first byte. */
+	constructor(through?: string) {
+		this.#through = through;
+	}
+
+	/** Remaining marker entry id if the inherited prefix has not yet been passed. */
+	get remaining(): string | undefined {
+		return this.#through;
+	}
+
+	/** Whether `entry` lies at or before the end of the inherited prefix. */
+	visit(entry: SessionEntry): boolean {
+		if (this.#through === undefined || entry.type === "session") return false;
+		if ("id" in entry && entry.id === this.#through) this.#through = undefined;
+		return true;
+	}
+}
+
+/** Cursor state recovered from a transcript prefix: the active service tier, awaited replies, inherited prefix, and Spotlight state. */
 interface PrefixState {
 	serviceTier: ServiceTierByFamily | null;
 	spotlight: SpotlightParserState;
 	replies: Record<string, string>;
+	inherited: InheritedPrefix;
 }
 
 /**
- * Recover the service tier, the awaited replies and the Spotlight state at
+ * Recover the service tier, awaited replies, inherited prefix and Spotlight state at
  * `endOffset` by replaying the preceding bytes without materializing them.
  * `endOffset` always comes from a previous `newOffset` and is therefore a line
  * boundary, so passing it as the byte budget stops the scan exactly there.
@@ -691,15 +947,17 @@ async function scanPrefixState(sessionPath: string, folder: string, endOffset: n
 	let tier: ServiceTierByFamily | undefined;
 	const spotlight = new SpotlightCollector(sessionPath, folder, emptySpotlightState(), false);
 	const replies = new ReplyTracker();
+	const inherited = new InheritedPrefix(await findInheritedPrefixEnd(sessionPath));
 	await scanSessionLines(sessionPath, 0, endOffset, line => {
 		const entry = parseJsonLine(line);
 		if (!entry) return true;
 		replies.visit(entry);
+		const inheritedEntry = inherited.visit(entry);
 		if (isServiceTierChange(entry)) tier = coerceServiceTierByFamily(entry.serviceTier);
-		else spotlight.visit(entry);
+		else spotlight.visit(entry, inheritedEntry);
 		return true;
 	});
-	return { serviceTier: tier ?? null, spotlight: spotlight.state, replies: replies.state };
+	return { serviceTier: tier ?? null, spotlight: spotlight.state, replies: replies.state, inherited };
 }
 
 /**
@@ -717,10 +975,14 @@ export interface SessionParserState {
 	mtimeMs: number;
 	checkpoint: string;
 	serviceTier: ServiceTierByFamily | null;
+	/** This cursor was unreadable during reconciliation; retry from byte zero even if the file is unchanged. */
+	replayPending?: true;
 	/** Absent in cursors persisted before the Spotlight tables; such a tail parse starts from an empty state. */
 	spotlight?: SpotlightParserState;
 	/** Absent in cursors persisted before replies were tracked; such a cursor is rebuilt from the transcript prefix. */
 	pendingReplies?: Record<string, string>;
+	/** Set only while a multi-chunk parse of a reset fork has not yet passed its inherited prefix end. */
+	inheritedThrough?: string;
 }
 
 export interface ParseSessionOptions {
@@ -752,6 +1014,7 @@ export interface ParseSessionResult {
 	userLinks: UserMessageLink[];
 	toolCalls: ToolCallStats[];
 	toolResults: ToolResultLink[];
+	toolApprovals: ToolApprovalStats[];
 	snapcompactCompactions: SnapcompactCompactionStats[];
 	spotlight: SpotlightParseRows;
 	newOffset: number;
@@ -825,6 +1088,7 @@ export async function parseSessionFile(
 	const userLinks: UserMessageLink[] = [];
 	const toolCalls: ToolCallStats[] = [];
 	const toolResults: ToolResultLink[] = [];
+	const approvalsById = new Map<string, ToolApprovalStats>();
 	const snapcompactCompactions: SnapcompactCompactionStats[] = [];
 	// First call per id: the row `INSERT OR IGNORE` keeps, so it can be written with its result.
 	const callsById = new Map<string, ToolCallStats>();
@@ -832,11 +1096,14 @@ export async function parseSessionFile(
 	let reset = false;
 	let spotlight = new SpotlightCollector(sessionPath, folder, emptySpotlightState());
 	let replies = new ReplyTracker();
+	let inherited = new InheritedPrefix();
 
 	// Reduce each entry immediately so full replays do not retain tool-output/message bodies.
 	const visit = (entry: SessionEntry): void => {
 		const answered = replies.visit(entry);
-		spotlight.visit(entry);
+		// The parent's copied calls bill to the parent, whichever transcript syncs first.
+		const inheritedCall = inherited.visit(entry);
+		spotlight.visit(entry, inheritedCall);
 		if (isServiceTierChange(entry)) {
 			currentServiceTier = coerceServiceTierByFamily(entry.serviceTier) ?? null;
 			return;
@@ -846,7 +1113,27 @@ export async function parseSessionFile(
 			snapcompactCompactions.push(compaction);
 			return;
 		}
+		const approval = extractToolApproval(sessionPath, folder, entry);
+		if (approval) {
+			// Approvals of copied calls are the parent's, like the calls they gate.
+			if (inheritedCall) return;
+			const existing = approvalsById.get(approval.toolCallId);
+			if (existing) {
+				if (approval.parentToolCallId !== undefined) existing.parentToolCallId = approval.parentToolCallId;
+				if (approval.approvalMode !== undefined) existing.approvalMode = approval.approvalMode;
+				if (approval.requestedAt !== undefined) existing.requestedAt = approval.requestedAt;
+				if (approval.requestReason !== undefined) existing.requestReason = approval.requestReason;
+				if (approval.approved !== undefined) existing.approved = approval.approved;
+				if (approval.resolvedAt !== undefined) existing.resolvedAt = approval.resolvedAt;
+				if (approval.resolveReason !== undefined) existing.resolveReason = approval.resolveReason;
+			} else {
+				approvalsById.set(approval.toolCallId, approval);
+			}
+			return;
+		}
 		if (isUserMessage(entry)) {
+			// A copied prompt is the parent's: owning its row would leave the parent's reply link nothing to fill.
+			if (inheritedCall) return;
 			const userMsg = extractUserStats(sessionPath, folder, entry);
 			if (userMsg) userStats.push(userMsg);
 			return;
@@ -863,13 +1150,17 @@ export async function parseSessionFile(
 			return;
 		}
 		if (isModelUsage(entry)) {
-			const modelUsageStats = extractModelUsageStats(sessionPath, folder, entry, agentType);
+			const modelUsageStats = inheritedCall ? null : extractModelUsageStats(sessionPath, folder, entry, agentType);
 			if (modelUsageStats) stats.push(modelUsageStats);
 			return;
 		}
 		if (isAssistantMessage(entry)) {
-			const msgStats = extractStats(sessionPath, folder, entry, currentServiceTier ?? undefined, agentType);
+			const msgStats = inheritedCall
+				? null
+				: extractStats(sessionPath, folder, entry, currentServiceTier ?? undefined, agentType);
 			if (msgStats) stats.push(msgStats);
+			// The copied calls are the parent's too, joined to its request rows by entry id.
+			if (inheritedCall) return;
 			for (const call of extractToolCalls(sessionPath, folder, entry, agentType)) {
 				toolCalls.push(call);
 				if (!callsById.has(call.toolCallId)) callsById.set(call.toolCallId, call);
@@ -905,36 +1196,63 @@ export async function parseSessionFile(
 		if (fromOffset > info.size) reset = true;
 		const start = reset || replay ? 0 : fromOffset;
 
-		// Nothing precedes byte 0, so a fresh parse never pays for a prefix scan.
-		if (start === 0) {
+		let read: number;
+		let done: boolean;
+		let checkpointBytes: Uint8Array;
+		// Common case: fresh parse of a transcript that fits in one read chunk.
+		// Read it once so inherited-prefix detection, entry parsing, and the tail
+		// checkpoint share one buffer instead of double-reading the file.
+		if (start === 0 && info.size <= READ_CHUNK_BYTES && info.size <= maxBytes) {
 			currentServiceTier = null;
-		} else if (resume) {
-			currentServiceTier = state?.serviceTier ?? null;
-			spotlight = new SpotlightCollector(sessionPath, folder, state?.spotlight ?? emptySpotlightState());
-			replies = new ReplyTracker(state?.pendingReplies);
+			const bytes = info.size > 0 ? await Bun.file(sessionPath).slice(0, info.size).bytes() : new Uint8Array(0);
+			inherited = new InheritedPrefix(inheritedPrefixEndFromBytes(bytes));
+			read = scanBytesLines(bytes, line => {
+				const entry = parseJsonLine(line);
+				if (entry) visit(entry);
+				return true;
+			});
+			done = true;
+			checkpointBytes = read > 0 ? bytes.subarray(Math.max(0, read - CHECKPOINT_BYTES), read) : new Uint8Array(0);
 		} else {
-			// The Spotlight state is only recoverable by replaying the prefix, so a caller-supplied tier saves nothing.
-			const prefix = await scanPrefixState(sessionPath, folder, start);
-			currentServiceTier = options.serviceTier !== undefined ? options.serviceTier : prefix.serviceTier;
-			spotlight = new SpotlightCollector(sessionPath, folder, prefix.spotlight);
-			replies = new ReplyTracker(prefix.replies);
+			// Nothing precedes byte 0, so a fresh parse never pays for a prefix scan.
+			if (start === 0) {
+				currentServiceTier = null;
+				inherited = new InheritedPrefix(await findInheritedPrefixEnd(sessionPath));
+			} else if (resume) {
+				currentServiceTier = state?.serviceTier ?? null;
+				spotlight = new SpotlightCollector(sessionPath, folder, state?.spotlight ?? emptySpotlightState());
+				replies = new ReplyTracker(state?.pendingReplies);
+				inherited = new InheritedPrefix(state?.inheritedThrough);
+			} else {
+				// The Spotlight state is only recoverable by replaying the prefix, so a caller-supplied tier saves nothing.
+				const prefix = await scanPrefixState(sessionPath, folder, start);
+				currentServiceTier = options.serviceTier !== undefined ? options.serviceTier : prefix.serviceTier;
+				spotlight = new SpotlightCollector(sessionPath, folder, prefix.spotlight);
+				replies = new ReplyTracker(prefix.replies);
+				inherited = prefix.inherited;
+			}
+
+			// Reduce each entry immediately so full replays do not retain tool-output/message bodies.
+			const scanned = await scanSessionLines(sessionPath, start, maxBytes, line => {
+				const entry = parseJsonLine(line);
+				if (entry) visit(entry);
+				return true;
+			});
+			read = scanned.read;
+			done = scanned.done;
+			checkpointBytes = await readCheckpoint(sessionPath, read);
 		}
 
-		// Reduce each entry immediately so full replays do not retain tool-output/message bodies.
-		const { read, done } = await scanSessionLines(sessionPath, start, maxBytes, line => {
-			const entry = parseJsonLine(line);
-			if (entry) visit(entry);
-			return true;
-		});
-
 		await spotlight.finish();
-		const checkpoint = Bun.hash(await readCheckpoint(sessionPath, read)).toString(16);
+		const checkpoint = Bun.hash(checkpointBytes).toString(16);
+		const inheritedThrough = inherited.remaining;
 		return {
 			stats,
 			userStats,
 			userLinks,
 			toolCalls,
 			toolResults,
+			toolApprovals: [...approvalsById.values()],
 			snapcompactCompactions,
 			spotlight: spotlight.rows,
 			newOffset: read,
@@ -952,6 +1270,7 @@ export async function parseSessionFile(
 				serviceTier: currentServiceTier ?? null,
 				spotlight: spotlight.state,
 				pendingReplies: replies.state,
+				...(inheritedThrough !== undefined ? { inheritedThrough } : {}),
 			},
 		};
 	} catch (err) {
@@ -962,6 +1281,7 @@ export async function parseSessionFile(
 				userLinks: [],
 				toolCalls: [],
 				toolResults: [],
+				toolApprovals: [],
 				snapcompactCompactions: [],
 				spotlight: emptySpotlightRows(),
 				newOffset: fromOffset,
@@ -999,23 +1319,64 @@ export function isCompressScratchPath(relativePath: string): boolean {
 }
 
 /**
+ * Directories a transcript walk never descends into. `local/**` holds a
+ * session's `local://` artifacts — agents stage whole checkouts there, with
+ * thousands of pnpm workspace symlinks and symlink loops — and `node_modules`
+ * is likewise never a transcript home.
+ */
+const TRANSCRIPT_WALK_SKIP_DIRS = new Set(["local", "node_modules"]);
+
+/**
+ * Whether `relativePath` (from the sessions root) is a transcript the full scan
+ * ignores: a compress scratch copy or anything inside a `local/` artifact tree
+ * or `node_modules`. Live ingest applies the same rule, so a transcript copied
+ * under `local/` never counts there while a fresh full scan skips it.
+ */
+export function isExcludedTranscriptPath(relativePath: string): boolean {
+	return (
+		isCompressScratchPath(relativePath) ||
+		relativePath.split(/[\\/]/).some(part => TRANSCRIPT_WALK_SKIP_DIRS.has(part))
+	);
+}
+
+/**
  * List all session files in a folder, excluding copies inside
  * `omp gc --compress` scratch directories.
+ *
+ * Walks manually rather than `readdir(..., { recursive: true })`: recursive
+ * readdir follows directory symlinks on both Node and Bun (verified on Node 22
+ * and Bun 1.4 — a symlink loop makes the walk never terminate), so a `local://`
+ * artifact checkout with pnpm workspace links under a session dir turned the
+ * stats sync into an unbounded walk that accumulated entries until the process
+ * was OOM-killed (oh-my-pi#22253). Symlinks are skipped instead (a symlinked
+ * transcript was never listed: its dirent is not a file) and
+ * artifact/`node_modules` trees are never entered; valid transcript branches are
+ * not depth-capped, since `task.maxRecursionDepth: -1` allows unlimited nesting.
  */
 export async function listSessionFiles(folderPath: string): Promise<string[]> {
-	try {
-		const entries = await fs.readdir(folderPath, { recursive: true, withFileTypes: true });
-		return entries
-			.filter(
-				e =>
-					e.isFile() &&
-					e.name.endsWith(".jsonl") &&
-					!isCompressScratchPath(path.relative(folderPath, e.parentPath)),
-			)
-			.map(e => path.join(e.parentPath, e.name));
-	} catch {
-		return [];
+	const files: string[] = [];
+	const pending: string[] = [folderPath];
+	for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+		let dirents: nodeFs.Dirent[];
+		try {
+			dirents = await fs.readdir(dir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of dirents) {
+			// A symlink dirent is neither a file nor a directory, so links are never followed.
+			if (entry.isFile()) {
+				if (entry.name.endsWith(".jsonl")) files.push(path.join(dir, entry.name));
+				continue;
+			}
+			if (!entry.isDirectory()) continue;
+			if (TRANSCRIPT_WALK_SKIP_DIRS.has(entry.name)) continue;
+			const child = path.join(dir, entry.name);
+			if (isCompressScratchPath(path.relative(folderPath, child))) continue;
+			pending.push(child);
+		}
 	}
+	return files;
 }
 
 /**

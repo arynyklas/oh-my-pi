@@ -6,7 +6,7 @@ import type { ServiceTierByFamily } from "@oh-my-pi/pi-ai";
 import { getSessionsDir } from "@oh-my-pi/pi-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
-installStatsTestIsolation("@pi-stats-large-session-");
+installStatsTestIsolation("pi-stats-large-session-");
 
 afterEach(() => {
 	vi.restoreAllMocks();

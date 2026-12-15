@@ -11,13 +11,13 @@ describe("/account builtin slash command", () => {
 	function createAccountHarness() {
 		const showAccountManager = vi.fn(async () => {});
 		const showStatus = vi.fn();
-		const setText = vi.fn();
+		const clearDraft = vi.fn();
 		const ctx = {
-			editor: { setText } as unknown as InteractiveModeContext["editor"],
+			composer: { clearDraft } as unknown as InteractiveModeContext["composer"],
 			showAccountManager,
 			showStatus,
 		} as unknown as InteractiveModeContext;
-		return { runtime: { ctx }, showAccountManager, showStatus, setText };
+		return { runtime: { ctx }, showAccountManager, showStatus, clearDraft };
 	}
 
 	test("opens the account manager pane", async () => {
@@ -26,7 +26,7 @@ describe("/account builtin slash command", () => {
 		expect(await executeBuiltinSlashCommand("/account", harness.runtime)).toBe(true);
 
 		expect(harness.showAccountManager).toHaveBeenCalledTimes(1);
-		expect(harness.setText).toHaveBeenCalledWith("");
+		expect(harness.clearDraft).toHaveBeenCalledWith({ recall: false });
 	});
 
 	// One runtime row: every nonempty arg hits the same rejection branch. What
@@ -42,7 +42,7 @@ describe("/account builtin slash command", () => {
 		expect(harness.showStatus).toHaveBeenCalledWith(
 			"/account takes no arguments — change the default and priority order in the pane.",
 		);
-		expect(harness.setText).toHaveBeenCalledWith("");
+		expect(harness.clearDraft).toHaveBeenCalledWith({ recall: false });
 	});
 
 	test("publishes no account subcommands to autocomplete or help", () => {
