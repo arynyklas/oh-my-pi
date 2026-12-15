@@ -486,7 +486,7 @@ index d8a4430..35a6eb9 100644
  		}
  		return inherited;
 diff --git a/packages/ai/src/auth/cascade.ts b/packages/ai/src/auth/cascade.ts
-index ecd8890..46bb8cd 100644
+index ecd8890..e95da75 100644
 --- a/packages/ai/src/auth/cascade.ts
 +++ b/packages/ai/src/auth/cascade.ts
 @@ -17,13 +17,17 @@ import { type CredentialBlocks, providerTypeKey, serviceTierBlockScope } from ".
@@ -722,7 +722,7 @@ index ecd8890..46bb8cd 100644
  		}
  
  		// Precedence: a deliberate OAuth/login credential wins, then an explicit env var,
-@@ -592,7 +643,21 @@ export class KeyCascade implements KeysApi {
+@@ -592,7 +643,27 @@ export class KeyCascade implements KeysApi {
  			const { credentialId, credential } = oauthResolved;
  			if (tierPreferring && options?.recordAffinity !== false && credentialId !== undefined) {
  				const index = this.#deps.pool.entries(provider).findIndex(entry => entry.id === credentialId);
@@ -731,6 +731,7 @@ index ecd8890..46bb8cd 100644
 +					this.#deps.affinity.recordSelection(provider, sessionId, "oauth", index, sessionBasis, {
 +						...this.#deps.pins.classifyAccountSelection(provider, index, {
 +							providerKey: providerTypeKey(provider, "oauth"),
++							blockScopes: oauthResolved.blockScopes,
 +						}),
 +					});
 +					const defaultCredentialId = this.#deps.pins.getDefaultAccountCredentialId(provider);
@@ -739,13 +740,18 @@ index ecd8890..46bb8cd 100644
 +						sessionId === undefined ||
 +						this.#deps.affinity.permits(provider, sessionId, defaultCredentialId);
 +					if (defaultServesSession) {
-+						this.#deps.pins.noteDefaultAccountSelection(provider, sessionId, credentialId);
++						this.#deps.pins.noteDefaultAccountSelection(
++							provider,
++							sessionId,
++							credentialId,
++							oauthResolved.blockScopes,
++						);
 +					}
 +				}
  			}
  			const oauthIdentity: OAuthRequestIdentity = {
  				accountId: credential.accountId,
-@@ -601,11 +666,16 @@ export class KeyCascade implements KeysApi {
+@@ -601,11 +672,16 @@ export class KeyCascade implements KeysApi {
  				inferenceRegion: credential.inferenceRegion,
  			};
  			return {
@@ -767,7 +773,7 @@ index ecd8890..46bb8cd 100644
  			};
  		}
  		if (restricted) {
-@@ -624,17 +694,22 @@ export class KeyCascade implements KeysApi {
+@@ -624,17 +700,22 @@ export class KeyCascade implements KeysApi {
  		if (loginApiKey) return this.#useStoredApiKey(provider, sessionId, options, sessionBasis, loginApiKey);
  
  		// Past OAuth: the session sticky (if any) is stale — the request authenticates via
@@ -795,7 +801,7 @@ index ecd8890..46bb8cd 100644
  		const storedApiKey = await this.#selectStoredApiKey(
  			provider,
  			sessionId,
-@@ -643,7 +718,36 @@ export class KeyCascade implements KeysApi {
+@@ -643,7 +724,36 @@ export class KeyCascade implements KeysApi {
  		);
  		if (storedApiKey) return this.#useStoredApiKey(provider, sessionId, options, sessionBasis, storedApiKey);
  		if (oauthRefreshFailure) throw oauthRefreshFailure;
@@ -833,7 +839,7 @@ index ecd8890..46bb8cd 100644
  	}
  
  	/**
-@@ -655,15 +759,24 @@ export class KeyCascade implements KeysApi {
+@@ -655,15 +765,24 @@ export class KeyCascade implements KeysApi {
  	 * - step (c) `lastChance` → rotate to a sibling and re-resolve, unless quota exhaustion has no sibling.
  	 *
  	 * Used by web-search providers and other consumers that hold a KeyCascade
@@ -862,7 +868,7 @@ index ecd8890..46bb8cd 100644
  			provenance.record(resolved);
  			return resolved;
  		};
-@@ -679,6 +792,7 @@ export class KeyCascade implements KeysApi {
+@@ -679,6 +798,7 @@ export class KeyCascade implements KeysApi {
  					baseUrl,
  					signal,
  					apiKey: previousKey,
@@ -1754,7 +1760,7 @@ index 6959a61..c5875fd 100644
  			provider,
  			providerKey,
 diff --git a/packages/ai/src/auth/select.ts b/packages/ai/src/auth/select.ts
-index f54c6fa..0fb71de 100644
+index f54c6fa..224035e 100644
 --- a/packages/ai/src/auth/select.ts
 +++ b/packages/ai/src/auth/select.ts
 @@ -5,8 +5,8 @@ import type { Provider } from "../types";
@@ -1797,7 +1803,16 @@ index f54c6fa..0fb71de 100644
  } from "./types";
  import type { UsageService } from "./usage";
  import {
-@@ -80,6 +87,20 @@ type ServiceTierPreference = {
+@@ -68,6 +75,8 @@ export type OAuthResolutionResult = {
+ 	credentialId?: number;
+ 	/** Whether the chosen account offers the request's service tier, when the request named one and something reports it. */
+ 	serviceTierOffered?: boolean;
++	/** Request block scopes evaluated during selection, for callers that defer affinity recording. */
++	blockScopes?: readonly string[];
+ };
+ 
+ /** What decides whether a credential offers the service tier a request asked for. */
+@@ -80,6 +89,21 @@ type ServiceTierPreference = {
  	gate: PlanGate | undefined;
  };
  
@@ -1807,6 +1822,7 @@ index f54c6fa..0fb71de 100644
 +	credential: OAuthCredential;
 +	credentialId: number;
 +	serviceTierOffered?: boolean;
++	blockScopes?: readonly string[];
 +};
 +
 +/** How {@link CredentialSelector.resolveOAuthMode} scopes candidate evaluation. */
@@ -1818,7 +1834,7 @@ index f54c6fa..0fb71de 100644
  /** Options for CredentialSelector.tryOAuth when evaluating one OAuth credential. */
  export type TryOAuthOptions = {
  	checkUsage: boolean;
-@@ -105,10 +126,12 @@ export interface CredentialSelectorDeps {
+@@ -105,10 +129,12 @@ export interface CredentialSelectorDeps {
  	store: AuthCredentialStore;
  	pool: CredentialPool;
  	policies: AccountPolicies;
@@ -1831,7 +1847,7 @@ index f54c6fa..0fb71de 100644
  	strategies: RankingStrategyResolver;
  }
  
-@@ -147,10 +170,10 @@ export class CredentialSelector {
+@@ -147,10 +173,10 @@ export class CredentialSelector {
  		this.#deps = deps;
  	}
  
@@ -1844,7 +1860,7 @@ index f54c6fa..0fb71de 100644
  				this.#providerRoundRobinIndex.delete(key);
  			}
  		}
-@@ -195,53 +218,82 @@ export class CredentialSelector {
+@@ -195,53 +221,82 @@ export class CredentialSelector {
  		return order;
  	}
  
@@ -1921,7 +1937,7 @@ index f54c6fa..0fb71de 100644
 +				: -1;
 +		const shouldKeepSticky = selection?.strategy === "sticky-session" || selection?.strategy === "round-robin";
 +		if (shouldKeepSticky && stickyPosition >= 0) return credentials[stickyPosition];
- 
++
 +		let order: number[];
 +		if (selection?.strategy === "round-robin") {
 +			const start = this.#getNextRoundRobinIndex(
@@ -1940,7 +1956,7 @@ index f54c6fa..0fb71de 100644
 +		} else {
 +			order = credentials.map((_credential, index) => index);
 +		}
-+
+ 
 +		const fallback = credentials[order[0]];
  		for (const idx of order) {
  			const candidate = credentials[idx];
@@ -1955,7 +1971,7 @@ index f54c6fa..0fb71de 100644
  	}
  
  	async #rankApiKeySelections(args: {
-@@ -259,7 +311,7 @@ export class CredentialSelector {
+@@ -259,7 +314,7 @@ export class CredentialSelector {
  		const nowMs = Date.now();
  		const { strategy } = args;
  		const ranked: RankedApiKeyCandidate[] = [];
@@ -1964,7 +1980,7 @@ index f54c6fa..0fb71de 100644
  			this.#deps.blocks.blockedUntil(
  				args.provider,
  				args.providerKey,
-@@ -308,6 +360,7 @@ export class CredentialSelector {
+@@ -308,6 +363,7 @@ export class CredentialSelector {
  				accountPriority: 0,
  				allowanceSpent: remainingUsageFraction(strategy, usage, args.rankingContext, nowMs) === 0,
  				usageMeasured,
@@ -1972,7 +1988,7 @@ index f54c6fa..0fb71de 100644
  				hasPriorityBoost: strategy.hasPriorityBoost?.(primary, primaryUncapped, args.rankingContext) ?? false,
  				planPriority: 0,
  				secondaryUsed: normalizeUsageFraction(secondary),
-@@ -327,8 +380,8 @@ export class CredentialSelector {
+@@ -327,8 +383,8 @@ export class CredentialSelector {
  		filter?: (credential: ApiKeyCredential) => boolean,
  	): Promise<ApiKeySelection | undefined> {
  		const credentials = this.#deps.pool
@@ -1983,7 +1999,7 @@ index f54c6fa..0fb71de 100644
  			.filter((entry): entry is ApiKeySelection => {
  				if (entry.credential.type !== "api_key") return false;
  				return filter?.(entry.credential) ?? true;
-@@ -338,10 +391,15 @@ export class CredentialSelector {
+@@ -338,10 +394,15 @@ export class CredentialSelector {
  		if (credentials.length === 1) return credentials[0];
  
  		const providerKey = providerTypeKey(provider, "api_key");
@@ -2001,7 +2017,7 @@ index f54c6fa..0fb71de 100644
  			for (const idx of order) {
  				const candidate = credentials[idx];
  				if (!this.#deps.blocks.isBlocked(provider, providerKey, candidate.index)) {
-@@ -370,7 +428,11 @@ export class CredentialSelector {
+@@ -370,7 +431,11 @@ export class CredentialSelector {
  			blockScope,
  			blockScopes,
  		});
@@ -2014,7 +2030,7 @@ index f54c6fa..0fb71de 100644
  	}
  
  	/**
-@@ -461,6 +523,8 @@ export class CredentialSelector {
+@@ -461,6 +526,8 @@ export class CredentialSelector {
  		strategy: CredentialRankingStrategy | undefined,
  		/** A plan or service-tier gate reads each account's report, so even a lone account is checked. */
  		gatesOnAccountReport: boolean,
@@ -2023,7 +2039,7 @@ index f54c6fa..0fb71de 100644
  	): { policyReserveEnabled: boolean; checkUsage: boolean } {
  		const hasAccountPolicy = credentials.some(
  			({ credential }) => this.#deps.policies.forCredential(provider, credential) !== undefined,
-@@ -470,7 +534,8 @@ export class CredentialSelector {
+@@ -470,7 +537,8 @@ export class CredentialSelector {
  		return {
  			policyReserveEnabled,
  			checkUsage:
@@ -2033,7 +2049,7 @@ index f54c6fa..0fb71de 100644
  		};
  	}
  
-@@ -597,6 +662,10 @@ export class CredentialSelector {
+@@ -597,6 +665,10 @@ export class CredentialSelector {
  			strategy?.planGate?.(rankingContext) !== undefined ||
  			this.#serviceTierPreference(strategy, rankingContext, options)?.gate !== undefined;
  		if (!this.#oauthUsagePolicy(provider, credentials, strategy, gatesOnAccountReport).checkUsage) return;
@@ -2044,7 +2060,7 @@ index f54c6fa..0fb71de 100644
  		const blockScope = strategy?.blockScope?.(rankingContext);
  		const blockScopes = credentialBlockScopesForRequest(strategy, rankingContext, blockScope);
  		const providerKey = providerTypeKey(provider, "oauth");
-@@ -625,6 +694,8 @@ export class CredentialSelector {
+@@ -625,6 +697,8 @@ export class CredentialSelector {
  		blockScope?: string;
  		/** Scopes a block may live under for this request; reads honour all of them. */
  		blockScopes?: readonly string[];
@@ -2053,7 +2069,7 @@ index f54c6fa..0fb71de 100644
  	}): Promise<OAuthCandidate[]> {
  		const nowMs = Date.now();
  		const { strategy } = args;
-@@ -686,6 +757,7 @@ export class CredentialSelector {
+@@ -686,6 +760,7 @@ export class CredentialSelector {
  					remainingFraction !== undefined &&
  					remainingFraction * 100 >= policy.reclaimAbovePct,
  				usageMeasured,
@@ -2061,7 +2077,7 @@ index f54c6fa..0fb71de 100644
  				hasPriorityBoost: strategy?.hasPriorityBoost?.(primary, primaryUncapped, args.rankingContext) ?? false,
  				planPriority: planPriority(args.planGate, usage),
  				serviceTierOffered,
-@@ -725,17 +797,38 @@ export class CredentialSelector {
+@@ -725,17 +800,38 @@ export class CredentialSelector {
  		options?: AuthApiKeyOptions,
  	): Promise<OAuthResolutionResult | undefined> {
  		await this.#deps.pool.adoptExternalChanges();
@@ -2108,7 +2124,7 @@ index f54c6fa..0fb71de 100644
  
  		if (credentials.length === 0) return undefined;
  		// Ranking and preflight both await provider work; preserve the row each
-@@ -744,7 +837,19 @@ export class CredentialSelector {
+@@ -744,7 +840,19 @@ export class CredentialSelector {
  		this.#deps.policies.validateUsageCapability(provider, this.#deps.usage.canFetchOAuthUsage(provider));
  
  		const providerKey = providerTypeKey(provider, "oauth");
@@ -2129,7 +2145,7 @@ index f54c6fa..0fb71de 100644
  		const strategy = this.#deps.strategies(provider);
  		const rankingContext: CredentialRankingContext = {
  			modelId: options?.modelId,
-@@ -779,8 +884,9 @@ export class CredentialSelector {
+@@ -779,8 +887,9 @@ export class CredentialSelector {
  			credentials,
  			strategy,
  			hasPlanRequirement || tier?.gate !== undefined,
@@ -2140,7 +2156,7 @@ index f54c6fa..0fb71de 100644
  		const sessionPreferredIndex = sessionCredential?.type === "oauth" ? sessionCredential.index : undefined;
  		const sessionPreferredCredential =
  			sessionPreferredIndex !== undefined
-@@ -794,51 +900,115 @@ export class CredentialSelector {
+@@ -794,51 +903,115 @@ export class CredentialSelector {
  		// cache may still be warm. Providers without a verified idle boundary retain indefinite
  		// stickiness rather than risk switching while their prompt cache remains warm. New sessions
  		// (no preference), blocked pins, and sessions idle past the provider's sticky window still
@@ -2275,7 +2291,7 @@ index f54c6fa..0fb71de 100644
  		const sessionPreferredRankingPos =
  			shouldRank && sessionId && sessionPreferredIndex !== undefined && !hasPlanRequirement
  				? credentials.findIndex(entry => entry.index === sessionPreferredIndex)
-@@ -849,7 +1019,7 @@ export class CredentialSelector {
+@@ -849,7 +1022,7 @@ export class CredentialSelector {
  				...baseRankingOrder.filter(index => index !== sessionPreferredRankingPos),
  			];
  		}
@@ -2284,7 +2300,7 @@ index f54c6fa..0fb71de 100644
  			? await this.#rankOAuthSelections({
  					providerKey,
  					provider,
-@@ -863,10 +1033,11 @@ export class CredentialSelector {
+@@ -863,10 +1036,11 @@ export class CredentialSelector {
  					rankingContext,
  					blockScope,
  					blockScopes,
@@ -2297,7 +2313,7 @@ index f54c6fa..0fb71de 100644
  					.map((selection): OAuthCandidate => {
  						const usage = selection.index === sessionPreferredIndex ? (sessionPreferredUsage ?? null) : null;
  						return {
-@@ -950,7 +1121,10 @@ export class CredentialSelector {
+@@ -950,7 +1124,10 @@ export class CredentialSelector {
  			});
  		};
  		const pinEvictedBeforePreflight = automaticPinWouldBeEvicted(false);
@@ -2308,7 +2324,7 @@ index f54c6fa..0fb71de 100644
  			!hasPlanRequirement &&
  			sessionPreferredCandidate > 0 &&
  			(!shouldRank || sessionPinIsExplicit || (sessionPreferredIsWarm && !pinEvictedBeforePreflight))
-@@ -961,10 +1135,15 @@ export class CredentialSelector {
+@@ -961,10 +1138,15 @@ export class CredentialSelector {
  		// Step (b) of the auth-retry policy: when `forceRefresh` is set, re-mint
  		// the session-preferred credential (or the first candidate when no
  		// session preference exists yet) even if its cached token still looks
@@ -2328,7 +2344,7 @@ index f54c6fa..0fb71de 100644
  		// Candidate IDs were captured before ranking. Their synchronous rebinds
  		// share one provider re-list; resyncs after refresh await re-read the store.
  		let preflightRows: StoredAuthCredential[] | undefined;
-@@ -1008,7 +1187,7 @@ export class CredentialSelector {
+@@ -1008,7 +1190,7 @@ export class CredentialSelector {
  					candidate.selection.credential = latestCredential;
  					return;
  				}
@@ -2337,7 +2353,7 @@ index f54c6fa..0fb71de 100644
  				try {
  					// Hand the refresher a stale clone (expires:0) so its
  					// not-yet-expired short-circuit doesn't suppress the forced
-@@ -1040,7 +1219,7 @@ export class CredentialSelector {
+@@ -1040,7 +1222,7 @@ export class CredentialSelector {
  						const idx = this.#deps.pool.replaceById(provider, credentialId, updated);
  						if (idx !== -1) candidate.selection.index = idx;
  					} else {
@@ -2346,7 +2362,7 @@ index f54c6fa..0fb71de 100644
  						if (rowId !== undefined) this.#deps.pool.replaceById(provider, rowId, updated);
  					}
  				} catch (error) {
-@@ -1058,8 +1237,8 @@ export class CredentialSelector {
+@@ -1058,8 +1240,8 @@ export class CredentialSelector {
  						// A dead grant discovered during preflight must be disabled here too —
  						// the final candidate pass below skips every `preflightFailures` entry,
  						// so if this branch only blocked the row (like the transient case), the
@@ -2357,7 +2373,7 @@ index f54c6fa..0fb71de 100644
  						const outcome = await this.#deps.refresher.disableDefinitiveFailure(
  							provider,
  							credentialId,
-@@ -1094,6 +1273,7 @@ export class CredentialSelector {
+@@ -1094,6 +1276,7 @@ export class CredentialSelector {
  
  		const pinEvictedAfterPreflight = automaticPinWouldBeEvicted(true);
  		if (
@@ -2365,7 +2381,7 @@ index f54c6fa..0fb71de 100644
  			!hasPlanRequirement &&
  			preferredCandidate !== undefined &&
  			!preflightFailures.has(preferredCandidate) &&
-@@ -1113,6 +1293,22 @@ export class CredentialSelector {
+@@ -1113,6 +1296,22 @@ export class CredentialSelector {
  		// by allowing the normal candidate fallback to attempt the request.
  		const enforcePlanRequirement =
  			hasPlanRequirement && candidates.some(candidate => planGate?.(candidate.usage) === true);
@@ -2388,7 +2404,7 @@ index f54c6fa..0fb71de 100644
  
  		// Plan-gated models rank on every resolve to re-verify account tiers,
  		// so the drain-urgency order can flip between two eligible accounts as their
-@@ -1130,19 +1326,32 @@ export class CredentialSelector {
+@@ -1130,19 +1329,32 @@ export class CredentialSelector {
  			}
  		}
  
@@ -2431,7 +2447,7 @@ index f54c6fa..0fb71de 100644
  
  		let checkPoolExhaustion = this.#deps.affinity.isRestricted(provider, sessionId);
  		for (const pass of passes) {
-@@ -1157,6 +1366,8 @@ export class CredentialSelector {
+@@ -1157,6 +1369,8 @@ export class CredentialSelector {
  				if (reason) throw new AIError.MissingApiKeyError(provider, reason);
  			}
  			for (const candidate of pass.allowBlocked ? lastResortCandidates : candidates) {
@@ -2440,7 +2456,7 @@ index f54c6fa..0fb71de 100644
  				if (preflightFailures.has(candidate)) continue;
  				const candidateAccountKey = oauthAccountKey(candidate.selection.credential);
  				if (pass.enforceAccounts && (candidateAccountKey === undefined || !accountIds?.has(candidateAccountKey)))
-@@ -1172,18 +1383,21 @@ export class CredentialSelector {
+@@ -1172,18 +1386,21 @@ export class CredentialSelector {
  					rankingContext,
  					blockScope,
  					blockScopes,
@@ -2464,7 +2480,7 @@ index f54c6fa..0fb71de 100644
  			}
  		}
  
-@@ -1193,6 +1407,11 @@ export class CredentialSelector {
+@@ -1193,6 +1410,11 @@ export class CredentialSelector {
  		return undefined;
  	}
  
@@ -2476,7 +2492,7 @@ index f54c6fa..0fb71de 100644
  	#syncOAuthSelectionFromStore(
  		provider: string,
  		selection: { credential: OAuthCredential; index: number },
-@@ -1282,7 +1501,27 @@ export class CredentialSelector {
+@@ -1282,7 +1504,27 @@ export class CredentialSelector {
  			!allowBlocked &&
  			this.#deps.blocks.isBlocked(provider, providerKey, selection.index, blockScopes ?? blockScope)
  		) {
@@ -2505,7 +2521,7 @@ index f54c6fa..0fb71de 100644
  		}
  
  		if (!(await this.#prepareOAuthCredentialForRequest(provider, selection, options))) {
-@@ -1298,7 +1537,7 @@ export class CredentialSelector {
+@@ -1298,7 +1540,7 @@ export class CredentialSelector {
  		// resynced selection.index from the store. A concurrent disable during the
  		// usage/refresh awaits below can shift positional indices, so every later
  		// refresh / persist / CAS-disable addresses the row by this stable id.
@@ -2514,7 +2530,7 @@ index f54c6fa..0fb71de 100644
  
  		const planGate = providedPlanGate ?? this.#deps.strategies(provider)?.planGate?.({ modelId: options?.modelId });
  		const hasPlanRequirement = planGate !== undefined;
-@@ -1362,7 +1601,7 @@ export class CredentialSelector {
+@@ -1362,7 +1604,7 @@ export class CredentialSelector {
  				const idx = this.#deps.pool.replaceById(provider, credentialId, updated);
  				if (idx !== -1) selection.index = idx;
  			} else {
@@ -2523,7 +2539,7 @@ index f54c6fa..0fb71de 100644
  				if (rowId !== undefined) this.#deps.pool.replaceById(provider, rowId, updated);
  			}
  			if ((checkUsage && !allowBlocked) || hasPlanRequirement) {
-@@ -1384,7 +1623,30 @@ export class CredentialSelector {
+@@ -1384,9 +1626,38 @@ export class CredentialSelector {
  					"oauth",
  					selection.index,
  					usageOptions.sessionBasis,
@@ -2552,9 +2568,18 @@ index f54c6fa..0fb71de 100644
 +					);
 +				}
  			}
- 			return { apiKey: result.apiKey, credential: updated, credentialId };
+-			return { apiKey: result.apiKey, credential: updated, credentialId };
++			const resolvedBlockScopes = blockScopes ?? (blockScope !== undefined ? [blockScope] : undefined);
++			return {
++				apiKey: result.apiKey,
++				credential: updated,
++				credentialId,
++				...(resolvedBlockScopes ? { blockScopes: resolvedBlockScopes } : {}),
++			};
  		} catch (error) {
-@@ -1424,4 +1686,217 @@ export class CredentialSelector {
+ 			const errorMsg = String(error);
+ 			// Only remove credentials for definitive auth failures
+@@ -1424,4 +1695,217 @@ export class CredentialSelector {
  
  		return undefined;
  	}
@@ -3596,6 +3621,24 @@ index 0000000..e62f274
 +		expect(message.errorMessage).toMatch(/\[11 attempts over [^\]]+\]$/);
 +	});
 +});
+diff --git a/packages/ai/test/anthropic-stream-envelope.test.ts b/packages/ai/test/anthropic-stream-envelope.test.ts
+index fe7a54e..209141f 100644
+--- a/packages/ai/test/anthropic-stream-envelope.test.ts
++++ b/packages/ai/test/anthropic-stream-envelope.test.ts
+@@ -880,7 +880,12 @@ describe("anthropic stream envelope handling", () => {
+ 			expect(result.stopReason).toBe("error");
+ 			const errorMessage = result.errorMessage ?? "";
+ 			if (truncationParts) for (const part of truncationParts) expect(errorMessage).toContain(part);
+-			else expect(errorMessage).toBe(`Anthropic stream error (${error.type}): ${error.message}`);
++			else if (attempts > 1) {
++				// Fork appends ` [<N> attempts over <duration>]` after provider retries.
++				const expectedPrefix = `Anthropic stream error (${error.type}): ${error.message}`;
++				expect(errorMessage).toStartWith(`${expectedPrefix} [${attempts} attempts over `);
++				expect(errorMessage).toEndWith("]");
++			} else expect(errorMessage).toBe(`Anthropic stream error (${error.type}): ${error.message}`);
+ 			expect(AIError.isStreamEnvelopeErrorText(errorMessage)).toBe(Boolean(truncationParts));
+ 			expect(AIError.isStreamEnvelopeTruncationText(errorMessage)).toBe(Boolean(truncationParts));
+ 			expect(result.errorStatus).toBe(status);
 diff --git a/packages/ai/test/anthropic-stream-timeout.test.ts b/packages/ai/test/anthropic-stream-timeout.test.ts
 index 374d912..f5840b8 100644
 --- a/packages/ai/test/anthropic-stream-timeout.test.ts

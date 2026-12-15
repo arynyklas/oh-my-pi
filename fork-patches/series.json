@@ -2,8 +2,8 @@
 	"base": "v19.6.1",
 	"baseCommit": "5ab17fa19e9128932c8cf8a923704e82870fd913",
 	"head": "HEAD",
-	"headCommit": "9c4320cede7297363ae66efd5de369ac56e5d0bd",
-	"generated": "2026-12-15T11:06:23.450Z",
+	"headCommit": "84f68b8345e20c539571495438de1f17d8b55653",
+	"generated": "2026-12-15T11:32:51.337Z",
 	"excluded": [
 		"bun.lock",
 		"fork-patches/"
@@ -178,6 +178,7 @@
 				"packages/ai/src/stream.ts",
 				"packages/ai/src/types.ts",
 				"packages/ai/test/anthropic-post-upload-reset.test.ts",
+				"packages/ai/test/anthropic-stream-envelope.test.ts",
 				"packages/ai/test/anthropic-stream-timeout.test.ts",
 				"packages/coding-agent/src/thread/services/auth-protocol.ts",
 				"packages/coding-agent/src/thread/services/auth-remote.ts",

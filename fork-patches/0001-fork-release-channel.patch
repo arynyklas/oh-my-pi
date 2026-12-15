@@ -160,7 +160,7 @@ index 0000000..18cfbed
 +Neither removes your profile at `~/.omp`, which holds sessions, settings, and credentials. Delete it
 +separately if you want a clean slate.
 diff --git a/package.json b/package.json
-index 5ce1ac3..cda9c25 100644
+index 5ce1ac3..4f49df0 100644
 --- a/package.json
 +++ b/package.json
 @@ -20,11 +20,11 @@
@@ -168,24 +168,24 @@ index 5ce1ac3..cda9c25 100644
  			"@oh-my-pi/pi-ai": "19.6.1",
  			"@oh-my-pi/pi-catalog": "19.6.1",
 -			"@oh-my-pi/pi-coding-agent": "19.6.1",
-+			"@oh-my-pi/pi-coding-agent": "19.6.1-fork.1",
++			"@oh-my-pi/pi-coding-agent": "19.6.1-fork.2",
  			"@oh-my-pi/pi-mnemopi": "19.6.1",
  			"@oh-my-pi/pi-natives": "19.6.1",
  			"@oh-my-pi/pi-tui": "19.6.1",
 -			"@oh-my-pi/pi-utils": "19.6.1",
-+			"@oh-my-pi/pi-utils": "19.6.1-fork.1",
++			"@oh-my-pi/pi-utils": "19.6.1-fork.2",
  			"@oh-my-pi/pi-wire": "19.6.1",
  			"@oh-my-pi/snapcompact": "19.6.1",
  			"@opentelemetry/api": "^1.10.0",
 diff --git a/packages/coding-agent/package.json b/packages/coding-agent/package.json
-index b0aa3d7..4e47954 100644
+index b0aa3d7..b23fc18 100644
 --- a/packages/coding-agent/package.json
 +++ b/packages/coding-agent/package.json
 @@ -1,6 +1,6 @@
  {
  	"name": "@oh-my-pi/pi-coding-agent",
 -	"version": "19.6.1",
-+	"version": "19.6.1-fork.1",
++	"version": "19.6.1-fork.2",
  	"description": "Coding agent CLI with read, bash, edit, write tools and session management",
  	"keywords": [
  		"agent",
@@ -732,14 +732,14 @@ index 264aabc..af88fc8 100644
  	// Regression: dropping `-canary.1` made a correct canary look like a stale launcher needing repair.
  	it.each([
 diff --git a/packages/utils/package.json b/packages/utils/package.json
-index f7d2900..7adbc3b 100644
+index f7d2900..ca70e69 100644
 --- a/packages/utils/package.json
 +++ b/packages/utils/package.json
 @@ -1,6 +1,6 @@
  {
  	"name": "@oh-my-pi/pi-utils",
 -	"version": "19.6.1",
-+	"version": "19.6.1-fork.1",
++	"version": "19.6.1-fork.2",
  	"description": "Shared utilities for pi packages",
  	"keywords": [
  		"cli",

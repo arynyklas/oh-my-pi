@@ -1,11 +1,17 @@
 diff --git a/packages/ai/CHANGELOG.md b/packages/ai/CHANGELOG.md
-index 5bcdc84..41cd2cd 100644
+index 5bcdc84..d5946dc 100644
 --- a/packages/ai/CHANGELOG.md
 +++ b/packages/ai/CHANGELOG.md
-@@ -2,6 +2,103 @@
+@@ -2,6 +2,109 @@
  
  ## [Unreleased]
  
++## [19.6.1-fork.2] - 2026-12-15
++
++### Fixed
++
++- `KeyCascade.resolveApiKeySelection` now passes the evaluated request `blockScopes` from `OAuthResolutionResult` into `classifyAccountSelection` and `noteDefaultAccountSelection` during deferred service-tier affinity recording, preserving scoped default-account fallover notices and `fallover-blocked` journal entries.
++
 +## [19.6.1-fork.1] - 2026-12-15
 +
 +### Changed
@@ -106,7 +112,7 @@ index 5bcdc84..41cd2cd 100644
  ## [19.6.1] - 2026-12-14
  
  ### Fixed
-@@ -2300,4 +2397,825 @@
+@@ -2300,4 +2403,825 @@
  
  - Fixed an issue where Ollama requests without a user-role message would fail to generate output or silently fail with a misleading error.
  
@@ -933,13 +939,19 @@ index 5bcdc84..41cd2cd 100644
 +Older entries are archived in [packages/ai/CHANGELOG.md@02eb912b7688](https://github.com/can1357/oh-my-pi/blob/02eb912b76887f1a06bc65e2352ef96742ec1067/packages/ai/CHANGELOG.md).
  Older entries are archived in [packages/ai/CHANGELOG.md@0759d4c4a1cf](https://github.com/can1357/oh-my-pi/blob/0759d4c4a1cfa9061c158bea26fe73bdbe05b39b/packages/ai/CHANGELOG.md).
 diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
-index 52892b3..0cbba85 100644
+index 52892b3..2166718 100644
 --- a/packages/coding-agent/CHANGELOG.md
 +++ b/packages/coding-agent/CHANGELOG.md
-@@ -2,6 +2,147 @@
+@@ -2,6 +2,153 @@
  
  ## [Unreleased]
  
++## [19.6.1-fork.2] - 2026-12-15
++
++### Fixed
++
++- Service-tier (`/fast`) OAuth requests now preserve the request's scoped block checks when recording deferred session affinity, so a model-tier-blocked default account still emits its fallover warning and records `fallover-blocked` in `/account`'s session log instead of `usage-ranking`.
++
 +## [19.6.1-fork.1] - 2026-12-15
 +
 +### Changed
@@ -1084,7 +1096,7 @@ index 52892b3..0cbba85 100644
  ## [19.6.1] - 2026-12-14
  
  ### Breaking Changes
-@@ -1113,6 +1254,1133 @@
+@@ -1113,6 +1260,1133 @@
  - Mnemopi first-turn auto-recall no longer holds the first prompt while the embedder is busy; after 10 seconds it recalls by keyword instead ([#21173](https://github.com/can1357/oh-my-pi/issues/21173))
  - `timeout` in the bash tool waits for commands that handle its signal, and sends `KILL` only with `-k`, as GNU `timeout` does ([#21166](https://github.com/can1357/oh-my-pi/issues/21166))
  
