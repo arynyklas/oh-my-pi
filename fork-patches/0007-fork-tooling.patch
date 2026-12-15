@@ -205,10 +205,10 @@ index 0000000..3d9e342
 +`git merge`'s rename detection. `release/fork` remains the shipping path.
 diff --git a/scripts/fork-patches.ts b/scripts/fork-patches.ts
 new file mode 100644
-index 0000000..e16b895
+index 0000000..4b6165c
 --- /dev/null
 +++ b/scripts/fork-patches.ts
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,499 @@
 +#!/usr/bin/env bun
 +/**
 + * Export the fork delta as a curated `.patch` series so the fork can be carried
@@ -311,6 +311,7 @@ index 0000000..e16b895
 +			"packages/coding-agent/src/slash-commands/helpers/account-priority.ts",
 +			"packages/coding-agent/src/slash-commands/helpers/active-oauth-account.ts",
 +			"packages/coding-agent/src/modes/components/account-manager-selector.ts",
++			"packages/coding-agent/src/ui/overlays/panels/account-manager-selector.tsx",
 +			"packages/coding-agent/src/modes/components/oauth-selector.ts",
 +			"packages/coding-agent/test/modes/components/account-manager-selector.test.ts",
 +		],
@@ -319,12 +320,14 @@ index 0000000..e16b895
 +		name: "status-line-account",
 +		subject: "feat(coding-agent): show the serving account in the custom status line",
 +		paths: [
-+			"packages/coding-agent/src/modes/components/status-line/",
-+			"packages/coding-agent/src/modes/theme/symbols.ts",
-+			"packages/coding-agent/src/modes/theme/theme-class.ts",
++			"packages/coding-agent/src/modes/view-model/status-line/",
++			"packages/coding-agent/src/modes/status-line-host.ts",
++			"packages/coding-agent/src/modes/interactive/status-line.ts",
++			"packages/coding-agent/src/ui/status/",
++			"packages/tui/src/theme/data/symbols.json",
 +			"packages/coding-agent/src/cli/gallery-fixtures/segments.ts",
-+			"packages/coding-agent/test/status-line-model.test.ts",
 +			"packages/coding-agent/test/modes/components/status-line/",
++			"packages/coding-agent/test/ui/status/status-line-account.test.ts",
 +		],
 +	},
 +	{

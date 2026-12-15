@@ -1,8 +1,8 @@
 diff --git a/docs/settings.md b/docs/settings.md
-index 0538a7a..eb5f06d 100644
+index 4898585..c54fca5 100644
 --- a/docs/settings.md
 +++ b/docs/settings.md
-@@ -661,6 +661,10 @@ A prompt whose active model has no usable credential walks the same chain before
+@@ -728,6 +728,10 @@ A prompt whose active model has no usable credential walks the same chain before
  
  Retry model fallback is not context promotion. `contextPromotion.enabled: false` only disables [context promotion](./models.md#context-promotion) to a model's `contextPromotionTarget`; set `retry.modelFallback: false` to stop `retry.fallbackChains` from switching the active model after provider errors. Same-model retries and compaction remain available.
  
@@ -13,7 +13,7 @@ index 0538a7a..eb5f06d 100644
  ### Tools and approvals
  
  ```yaml
-@@ -976,6 +980,7 @@ The `pi` segment tags the brand with the active named profile (`π-work`; see [P
+@@ -1087,6 +1091,7 @@ The `model` segment shows the model's display name. Set `statusLine.segmentOptio
  
  The `cost` segment shows recorded session costs. For an active provider/model with scheduled pricing, it appends `↑` during peak hours or `↓` off-peak, refreshing at boundaries even while idle. The arrow reflects the current tariff, not past spending; flat-price models and explicit cost overrides have no arrow. See [usage costs and time-based pricing](models.md#usage-costs-and-time-based-pricing) for the UTC schedule and estimation semantics.
  
@@ -21,29 +21,29 @@ index 0538a7a..eb5f06d 100644
  The `cache` segment (in the `full` and `nerd` presets) shows before you send whether the next message reads the prompt cache: a dim database glyph while it does, struck through in the warning colour once the entry expired, omp's warm refresh missed it, the context was compacted, or the model, thinking level, tools, system prompt or cache retention changed. The Unicode symbol preset draws `●`/`⊘`, ASCII `cache`/`!cache`. It is hidden when nothing has used the cache yet, the model declares no cache lifetime, or the session is a subagent's; entries a provider keeps indefinitely (logged-in Codex) never expire. A reopened session is read off its newest cached reply and shown as likely cached. In Tern, hovering the marker says until when the entry holds (or why not) and how much the next message sends; clicking it opens `/session`, whose Prompt Cache section adds the tier and the warming schedule.
  
  The `tree` segment (in no preset; add it yourself) shows where the session sits in its tree once it is off the tip of a single line: `2/3` is the branch at the deepest fork the conversation passes through, and `3 ahead` counts the user turns past a rewound point on the newest continuation. Only branches holding a user turn count, so a failed reply omp dropped and answered again is not a fork. The ANSI composer border names `/tree` beside it; in Tern a click opens `/tree`. It is hidden while a subagent is focused. To enable it, set `statusLine.preset: custom` and add `tree` to `statusLine.leftSegments` or `statusLine.rightSegments`, e.g. `leftSegments: ["vim", "model", "mode", "tree", "path", "git", "pr"]`.
-@@ -1062,6 +1067,8 @@ capability gating, model/request vetoes, hooks, chaining and recovery tradeoffs.
- | `providers.webKeyless`                     | boolean | `true`     | Allow `web_search` and the URL reader to use third-party services you hold no credential for: keyless Parallel, Exa, Firecrawl, Keenable, and Perplexity, the Jina reader, and scraped engines (Startpage, DuckDuckGo, Ecosia, Google, Mojeek, Hacker News, Public Web). `false` limits them to configured services, including an explicitly configured `web` role; only a per-request `omp q --model` selector still runs a keyless engine.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
- | `providers.tinyModelDevice`                | enum    | `default`  | ONNX execution provider, or `mlx` (Apple silicon, via mlx-lm), for local tiny models. Overridden by `PI_TINY_DEVICE`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
- | `providers.maxInFlightRequests`            | record  | `{}`       | Positive per-provider concurrency limits for LLM HTTP requests, shared across local `omp` processes using the same config root. Omitted providers are unlimited. `omp config set` rejects non-positive or non-numeric values.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+@@ -1189,6 +1194,8 @@ capability gating, model/request vetoes, hooks, chaining and recovery tradeoffs.
+ | `providers.webKeyless`                     | boolean | `true`    | Allow `web_search` and the URL reader to use third-party services you hold no credential for: keyless Parallel, Exa, Firecrawl, Keenable, and Perplexity, the Jina reader, and scraped engines (Startpage, DuckDuckGo, Ecosia, Google, Mojeek, Hacker News, Public Web). `false` limits them to configured services, including an explicitly configured `web` role; only a per-request `omp q --model` selector still runs a keyless engine.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+ | `providers.tinyModelDevice`                | enum    | `default` | ONNX execution provider, or `mlx` (Apple silicon, via mlx-lm), for local tiny models. Overridden by `PI_TINY_DEVICE`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+ | `providers.maxInFlightRequests`            | record  | `{}`      | Positive per-provider concurrency limits for LLM HTTP requests, shared across local `omp` processes using the same config root. Omitted providers use their auth rule's `max-in-flight` cap, if any, and are otherwise unlimited; an entry may lower that cap but never raise it. A declared plan cap is the default limit in a credential-scoped lane through the daemon slot broker, best-effort when the broker is unavailable. `omp config set` rejects non-positive or non-numeric values. |
 +| `providers.defaultAccount`                 | record  | `{}`       | Pinned stored account per provider id, e.g. `{"anthropic": "me@example.com"}`. Matched against the account email, account id, project id, enterprise URL, or `#<credential id>`. The pin serves every request — including plan-gated models and advisor traffic — until the account hits a usage limit or cannot serve the model; the session then moves to a sibling and stays there. |
 +| `providers.accountPriority`                | record  | `{}`       | Ordered account preference per provider id, e.g. `{"anthropic": ["me@example.com", "backup@example.com"]}`. The head is the pinned default (so this supersedes `providers.defaultAccount` for that provider) and the rest is the fallover order. Edit it interactively with `/account`; changes apply to the next request, including advisor sessions, without a restart. |
- | `providers.tinyModelDtype`                 | enum    | `default`  | ONNX precision for local tiny models. Overridden by `PI_TINY_DTYPE`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
- | `tts.localVoice`                           | enum    | `harper`   | Voice used by the local Phonon TTS runner. Available local voices remain configurable independently of `modelRoles.speech`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
- | `tts.localSpeed`                           | number  | `1`        | Speaking rate of the local Phonon TTS runner (`tts` tool, `omp say`). `1` is normal; values are clamped to `0.8`–`1.3`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+ | `providers.tinyModelDtype`                 | enum    | `default` | ONNX precision for local tiny models. Overridden by `PI_TINY_DTYPE`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+ | `tts.localVoice`                           | enum    | `harper`  | Voice used by the local Phonon TTS runner. Available local voices remain configurable independently of `modelRoles.speech`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+ | `tts.localSpeed`                           | number  | `1`       | Speaking rate of the local Phonon TTS runner (`tts` tool, `omp say`). `1` is normal; values are clamped to `0.8`–`1.3`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 diff --git a/packages/coding-agent/src/config/custom-models.ts b/packages/coding-agent/src/config/custom-models.ts
-index c6e2ab3..56d1808 100644
+index d0ed6d5..994f2e0 100644
 --- a/packages/coding-agent/src/config/custom-models.ts
 +++ b/packages/coding-agent/src/config/custom-models.ts
-@@ -9,7 +9,7 @@ import {
+@@ -10,7 +10,7 @@ import {
  import { runnerApiKind } from "@oh-my-pi/pi-catalog/types";
  import { logger } from "@oh-my-pi/pi-utils";
  import { type ConfigHeaderResolver, type ConfigHeaderSource, createConfigHeaderResolver } from "./resolve-config-value";
 -import { type ModelPatch, mergeCompat, mergeRemoteCompactionConfig } from "./model-patch";
 +import { type ModelPatch, mergeCompat, mergeRemoteCompactionConfig, openAIRunnerKind } from "./model-patch";
- import { parseModelString } from "@oh-my-pi/pi-tui/overlays/model-selector";
+ import { parseModelString } from "./model-selector";
  import type { ModelOverride, ProviderAuthMode } from "./models-config-schema";
  export interface CustomModelDefinitionLike extends ModelPatch {
-@@ -45,8 +45,9 @@ export function mergeAuthHeaderSources(
+@@ -48,8 +48,9 @@ export function mergeAuthHeaderSources(
  	sources: readonly ConfigHeaderSource[],
  	authHeader: boolean | undefined,
  	apiKeyConfig: string | undefined,
@@ -54,7 +54,7 @@ index c6e2ab3..56d1808 100644
  }
  
  /**
-@@ -79,6 +80,7 @@ export function buildCustomModelOverlay(
+@@ -83,6 +84,7 @@ export function buildCustomModelOverlay(
  	if (!api) return undefined;
  	return {
  		id: modelDef.id,
@@ -62,7 +62,7 @@ index c6e2ab3..56d1808 100644
  		provider: providerName,
  		api,
  		baseUrl: modelDef.baseUrl ?? providerBaseUrl,
-@@ -119,8 +121,10 @@ export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options:
+@@ -145,8 +147,10 @@ export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options:
  		(options.useDefaults ? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } : undefined);
  	const input = resolvedModel.input ?? reference?.input ?? (options.useDefaults ? ["text"] : undefined);
  	const supportsTools = resolvedModel.supportsTools ?? reference?.supportsTools;
@@ -73,34 +73,35 @@ index c6e2ab3..56d1808 100644
  		name: resolvedModel.name ?? (options.useDefaults ? resolvedModel.id : undefined),
  		api: resolvedModel.api,
  		kindConfig: resolvedModel.kind,
-@@ -136,8 +140,12 @@ export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options:
+@@ -167,9 +171,13 @@ export function finalizeCustomModel(resolvedModel: CustomModelOverlay, options:
  		cost,
  		promptCache: resolvedModel.promptCache,
  		promptCacheConfig: resolvedModel.promptCache,
 -		contextWindow: resolvedModel.contextWindow ?? reference?.contextWindow ?? (options.useDefaults ? 128000 : null),
--		maxTokens: resolvedModel.maxTokens ?? reference?.maxTokens ?? (options.useDefaults ? 16384 : null),
 +		// Chat token defaults mean nothing for image/audio jobs; leave them unknown.
 +		contextWindow:
 +			resolvedModel.contextWindow ??
 +			reference?.contextWindow ??
 +			(options.useDefaults && !runnerKind ? 128000 : null),
+ 		maxContextWindow: resolvedModel.maxContextWindow,
+-		maxTokens: resolvedModel.maxTokens ?? reference?.maxTokens ?? (options.useDefaults ? 16384 : null),
 +		maxTokens: resolvedModel.maxTokens ?? reference?.maxTokens ?? (options.useDefaults && !runnerKind ? 16384 : null),
  		headers: resolvedModel.headers,
  		resolveHeaders: resolvedModel.resolveHeaders,
  		omitMaxOutputTokens: resolvedModel.omitMaxOutputTokens ?? reference?.omitMaxOutputTokens,
 diff --git a/packages/coding-agent/src/config/model-discovery.ts b/packages/coding-agent/src/config/model-discovery.ts
-index 22d91b6..287b00f 100644
+index 4ffe8fa..a1ee447 100644
 --- a/packages/coding-agent/src/config/model-discovery.ts
 +++ b/packages/coding-agent/src/config/model-discovery.ts
-@@ -36,6 +36,7 @@ import {
- import { Effort, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+@@ -42,6 +42,7 @@ import {
+ import { Effort, STANDARD_EFFORTS, type StandardEffort } from "@oh-my-pi/pi-catalog/effort";
  import { parseServiceTierIds } from "@oh-my-pi/pi-catalog/utils";
  import { isRecord, logger } from "@oh-my-pi/pi-utils";
 +import { OPENAI_RUNNER_APIS } from "./model-patch";
  import type { ProviderDiscovery } from "./models-config-schema";
+ import { resolveProviderEndpointType } from "./provider-endpoint-type";
  
- // Default cap on `max_tokens` for auto-discovered models that do not advertise
-@@ -897,9 +898,10 @@ function collectModalities(values: readonly unknown[]): Set<string> {
+@@ -1017,9 +1018,10 @@ function collectModalities(values: readonly unknown[]): Set<string> {
  
  /**
   * Read image-input support from an OpenAI-compatible `/v1/models` row. Handles
@@ -114,7 +115,7 @@ index 22d91b6..287b00f 100644
   */
  function extractOpenAIModelsListInputCapabilities(item: {
  	input?: unknown;
-@@ -938,35 +940,54 @@ function extractOpenAIModelsListInputCapabilities(item: {
+@@ -1058,35 +1060,54 @@ function extractOpenAIModelsListInputCapabilities(item: {
   * the wire (OpenRouter's own `/decisions` takes the System One body, OpenAI's
   * Decisions API another). A row that declares nothing keeps the provider's
   * chat API.
@@ -184,60 +185,25 @@ index 22d91b6..287b00f 100644
  }
  /**
   * Reasoning tiers omp can send as `reasoning_effort` on OpenAI-compatible
-@@ -1037,7 +1058,9 @@ type AdvertisedReasoning =
-  * other gateways may advertise the same fields top-level, along with
-  * `reasoning_effort_map` (where an unserved request lands) and
-  * `reasoning_required`. Returns undefined when the row says nothing usable
-- * about reasoning.
-+ * about reasoning. OpenRouter-shaped catalogs (aigw2 among them) state the ladder as
-+ * `reasoning: { supported_efforts, default_effort, mandatory }`, read when the
-+ * Codex-shaped fields are absent.
-  *
-  * An explicit non-reasoning declaration is reported as `{ kind: "none" }`
-  * rather than `undefined`: the caller must be able to tell "this endpoint says
-@@ -1057,16 +1080,19 @@ function extractAdvertisedReasoning(item: {
- 	// codex-lb nests every reasoning field under `metadata`; read the denial from
- 	// the same place the ladder below comes from, or a nested `reasoning: false`
- 	// would keep the reference dial alive.
--	if ((metadata?.reasoning ?? item.reasoning) === false) return { kind: "none" };
--	const raw = metadata?.supported_reasoning_levels ?? item.supported_reasoning_levels;
-+	const declared = metadata?.reasoning ?? item.reasoning;
-+	if (declared === false) return { kind: "none" };
-+	const controls = isRecord(declared) ? declared : undefined;
-+	const raw = metadata?.supported_reasoning_levels ?? item.supported_reasoning_levels ?? controls?.supported_efforts;
- 	const efforts = extractReasoningLevels(raw);
- 	if (efforts === undefined) {
- 		return (metadata?.reasoning ?? item.reasoning) === true ? { kind: "native" } : undefined;
- 	}
--	const rawDefault = metadata?.default_reasoning_level ?? item.default_reasoning_level;
-+	const rawDefault = metadata?.default_reasoning_level ?? item.default_reasoning_level ?? controls?.default_effort;
- 	const defaultLevel = advertisedReasoningEffort(rawDefault);
- 	const effortMap = extractReasoningEffortMap(metadata?.reasoning_effort_map ?? item.reasoning_effort_map);
--	const requiresEffort = metadata?.reasoning_required ?? item.reasoning_required;
-+	// OpenRouter's `mandatory`: the route rejects a request without an effort.
-+	const requiresEffort = metadata?.reasoning_required ?? item.reasoning_required ?? controls?.mandatory;
- 	return {
- 		kind: "ladder",
- 		efforts,
-@@ -1257,8 +1283,8 @@ export async function discoverOpenAIModelsList(
+@@ -1283,8 +1304,8 @@ export async function discoverOpenAIModelsList(
  						output?: unknown;
  						output_modalities?: unknown;
  						architecture?: unknown;
 -						mode?: unknown;
  						metadata?: unknown;
 +						mode?: unknown;
+ 						pricing?: unknown;
  						supported_reasoning_levels?: unknown;
  						default_reasoning_level?: unknown;
- 						reasoning?: unknown;
-@@ -1309,6 +1335,7 @@ export async function discoverOpenAIModelsList(
+@@ -1342,6 +1363,7 @@ export async function discoverOpenAIModelsList(
  			toPositiveNumberOrUndefined(item.max_model_len) ??
  			toPositiveNumberOrUndefined(item.context_length) ??
  			toPositiveNumberOrUndefined(metadata?.context_window) ??
 +			toPositiveNumberOrUndefined(metadata?.context_length) ??
- 			reportedLimitsContextWindow ??
- 			nativeMetadataForModel?.contextWindow ??
- 			reference?.contextWindow ??
-@@ -1545,6 +1572,8 @@ export async function discoverProxyModels(
+ 			// LM Studio's native metadata reports the window its loaded instance
+ 			// actually serves, which must beat the architectural `context_window`
+ 			// its `/v1/models` row advertises (#3754). Only LM Studio supplies
+@@ -1577,6 +1599,8 @@ export async function discoverProxyModels(
  					supported_reasoning_levels?: unknown;
  					default_reasoning_level?: unknown;
  					reasoning?: unknown;
@@ -246,7 +212,7 @@ index 22d91b6..287b00f 100644
  					reasoning_effort_map?: unknown;
  					reasoning_required?: unknown;
  				}>;
-@@ -1559,6 +1588,33 @@ export async function discoverProxyModels(
+@@ -1592,6 +1616,33 @@ export async function discoverProxyModels(
  	for (const item of items) {
  		const id = item.id;
  		if (!id) continue;
@@ -281,10 +247,10 @@ index 22d91b6..287b00f 100644
  		const api: Api | undefined = endpoints.includes("anthropic")
  			? "anthropic-messages"
 diff --git a/packages/coding-agent/src/config/model-patch.ts b/packages/coding-agent/src/config/model-patch.ts
-index 23f6cd3..ebdfb96 100644
+index f0fe94f..642f54e 100644
 --- a/packages/coding-agent/src/config/model-patch.ts
 +++ b/packages/coding-agent/src/config/model-patch.ts
-@@ -5,7 +5,7 @@ import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
+@@ -6,7 +6,7 @@ import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
  import { PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models";
  import { openrouterDecisionsBaseUrl } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
  import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
@@ -293,7 +259,7 @@ index 23f6cd3..ebdfb96 100644
  import { isRecord } from "@oh-my-pi/pi-utils";
  import { createConfigHeaderResolver } from "./resolve-config-value";
  import { SPECIAL_MODEL_MANAGER_PROVIDER_IDS } from "./model-provider-discovery";
-@@ -29,6 +29,27 @@ export interface ProviderOverride {
+@@ -30,6 +30,27 @@ export interface ProviderOverride {
  	requestMetadata?: Model<Api>["requestMetadata"];
  }
  
@@ -321,7 +287,7 @@ index 23f6cd3..ebdfb96 100644
  /**
   * Single decision point for provider `baseUrl` application, shared by every
   * composition path (built-in load, cached load, discovery merge, runtime
-@@ -38,8 +59,11 @@ export interface ProviderOverride {
+@@ -39,8 +60,11 @@ export interface ProviderOverride {
   * (docs/models.md): every model under the provider rides the auth-gateway,
   * so the gateway `baseUrl` follows the transport regardless of the model's
   * own API — a model must never end up pi-native on a catalog upstream host
@@ -333,11 +299,11 @@ index 23f6cd3..ebdfb96 100644
 + * unscoped override names the OpenRouter `/api/v1` chat root, so Decisions
 + * models move to its `/api/alpha` sibling on the same host.
   */
- export function resolveProviderBaseUrl<TApi extends Api>(
+ export function resolveProviderBaseUrl<TApi extends Api, TUrl extends string | undefined = string | undefined>(
  	modelApi: TApi,
-@@ -47,7 +71,12 @@ export function resolveProviderBaseUrl<TApi extends Api>(
+@@ -48,7 +72,12 @@ export function resolveProviderBaseUrl<TApi extends Api, TUrl extends string | u
  	override: Pick<ProviderOverride, "baseUrl" | "baseUrlApis" | "transport"> | undefined,
- ): string | undefined {
+ ): string | TUrl {
  	if (override?.baseUrl === undefined) return modelBaseUrl;
 -	if (override.transport === "pi-native") return override.baseUrl;
 +	if (override.transport === "pi-native") {
@@ -349,7 +315,7 @@ index 23f6cd3..ebdfb96 100644
  	if (override.baseUrlApis !== undefined && !override.baseUrlApis.includes(modelApi)) return modelBaseUrl;
  	if (override.baseUrlApis === undefined && modelApi === "openrouter-decisions") {
  		return openrouterDecisionsBaseUrl(override.baseUrl);
-@@ -242,6 +271,7 @@ export function mergeProviderRemoteCompactionConfig(
+@@ -228,6 +257,7 @@ export function mergeProviderRemoteCompactionConfig<TApi extends Api>(
   * always means "leave the base value alone".
   */
  export interface ModelPatch {
@@ -357,7 +323,7 @@ index 23f6cd3..ebdfb96 100644
  	name?: string;
  	api?: Api;
  	kind?: ModelKind;
-@@ -281,6 +311,7 @@ export interface ModelPatch {
+@@ -269,6 +299,7 @@ export interface ModelPatch {
  type ModelTransportPolicy = "merge" | "replace";
  export function applyModelPatch(base: Model<Api>, patch: ModelPatch, transport: ModelTransportPolicy): Model<Api> {
  	const result = { ...base };
@@ -366,10 +332,10 @@ index 23f6cd3..ebdfb96 100644
  	if (patch.api !== undefined) result.api = patch.api;
  	if (patch.kind !== undefined) {
 diff --git a/packages/coding-agent/src/config/model-registry.ts b/packages/coding-agent/src/config/model-registry.ts
-index 3adca07..76196cf 100644
+index 644a5d4..e2c14b9 100644
 --- a/packages/coding-agent/src/config/model-registry.ts
 +++ b/packages/coding-agent/src/config/model-registry.ts
-@@ -2163,9 +2163,22 @@ export class ModelRegistry {
+@@ -2883,9 +2883,22 @@ export class ModelRegistry {
  		return models;
  	}
  
@@ -393,20 +359,10 @@ index 3adca07..76196cf 100644
  	}
  
  	#loadCachedDiscoverableModels(): Model<Api>[] {
-@@ -3495,6 +3508,7 @@ export class ModelRegistry {
- 			headers?: Record<string, string>;
- 			resolveHeaders?: Model<Api>["resolveHeaders"];
- 			remoteCompaction?: RemoteCompactionConfig<Api>;
-+			transport?: "pi-native";
- 		},
- 	>(
- 		entry: T,
-@@ -3503,15 +3517,28 @@ export class ModelRegistry {
+@@ -4553,15 +4566,31 @@ export class ModelRegistry {
  			"baseUrl" | "baseUrlApis" | "headers" | "authHeader" | "apiKey" | "remoteCompaction" | "transport"
  		>,
- 	): T {
--		const changesHeaders =
--			override.headers !== undefined || (override.authHeader === true && override.apiKey !== undefined);
+ 	): void {
 +		const explicitAuthorization =
 +			override.headers !== undefined &&
 +			Object.keys(override.headers).some(key => key.toLowerCase() === "authorization");
@@ -420,7 +376,11 @@ index 3adca07..76196cf 100644
 +		// A cached row's replayed Authorization must lose to config-supplied auth.
 +		const dropCachedAuthorization =
 +			override.authHeader !== undefined || override.apiKey !== undefined || explicitAuthorization;
-+		const changesHeaders = override.headers !== undefined || (authHeader === true && override.apiKey !== undefined);
+ 		const changesHeaders =
+-			override.headers !== undefined || (override.authHeader === true && override.apiKey !== undefined);
++			override.headers !== undefined ||
++			dropCachedAuthorization ||
++			(authHeader === true && override.apiKey !== undefined);
  		const resolveHeaders = changesHeaders
  			? mergeAuthHeaderSources(
  					override.headers
@@ -432,21 +392,21 @@ index 3adca07..76196cf 100644
 +					dropCachedAuthorization,
  				)
  			: entry.resolveHeaders;
- 		return {
+ 		entry.baseUrl = resolveProviderBaseUrl(entry.api, entry.baseUrl, override);
 diff --git a/packages/coding-agent/src/config/models-config-schema-bundle.ts b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-index 80cf14a..6ea5de0 100644
+index 631f58f..3541ef0 100644
 --- a/packages/coding-agent/src/config/models-config-schema-bundle.ts
 +++ b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-@@ -144,7 +144,7 @@ export const getModelsConfigSchemaBundle = once(() => {
+@@ -167,7 +167,7 @@ export const getModelsConfigSchemaBundle = once(() => {
  	const ApiCompatSchema = OpenAICompatSchema.and(BedrockCompatSchema);
  
  	const ApiSchema = type(
--		'"openai-completions" | "openai-responses" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-gemini-cli" | "google-vertex" | "openrouter-decisions" | "openai-decisions" | "google-decisions" | "workers-ai-systemone" | "liquid-systemone" | "nace-systemone" | "typesafe"',
-+		'"openai-completions" | "openai-responses" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-gemini-cli" | "google-vertex" | "openrouter-decisions" | "openai-decisions" | "google-decisions" | "workers-ai-systemone" | "liquid-systemone" | "nace-systemone" | "typesafe" | "openai-images" | "openai-speech" | "openai-transcriptions"',
+-		'"openai-completions" | "openai-responses" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-vertex" | "openrouter-decisions" | "openai-decisions" | "google-decisions" | "workers-ai-systemone" | "liquid-systemone" | "nace-systemone" | "typesafe"',
++		'"openai-completions" | "openai-responses" | "openai-codex-responses" | "azure-openai-responses" | "anthropic-messages" | "bedrock-converse-stream" | "google-generative-ai" | "google-vertex" | "openrouter-decisions" | "openai-decisions" | "google-decisions" | "workers-ai-systemone" | "liquid-systemone" | "nace-systemone" | "typesafe" | "openai-images" | "openai-speech" | "openai-transcriptions"',
  	);
  
  	// Models may also name a runner API (web search is built in). `validateProviderConfiguration`
-@@ -252,6 +252,7 @@ export const getModelsConfigSchemaBundle = once(() => {
+@@ -274,6 +274,7 @@ export const getModelsConfigSchemaBundle = once(() => {
  
  	const ModelDefinitionSchema = type({
  		id: "string",
@@ -454,7 +414,7 @@ index 80cf14a..6ea5de0 100644
  		"name?": "string",
  		"api?": ModelApiSchema,
  		"kind?": ModelKindSchema,
-@@ -293,6 +294,13 @@ export const getModelsConfigSchemaBundle = once(() => {
+@@ -317,6 +318,13 @@ export const getModelsConfigSchemaBundle = once(() => {
  		if (value.name !== undefined && typeof value.name === "string" && value.name.length === 0) {
  			return ctx.mustBe("name a non-empty string");
  		}
@@ -469,7 +429,7 @@ index 80cf14a..6ea5de0 100644
  			return ctx.mustBe("baseUrl a non-empty string");
  		}
 diff --git a/packages/coding-agent/src/config/resolve-config-value.ts b/packages/coding-agent/src/config/resolve-config-value.ts
-index e6679cc..820a594 100644
+index c522331..40a2ebb 100644
 --- a/packages/coding-agent/src/config/resolve-config-value.ts
 +++ b/packages/coding-agent/src/config/resolve-config-value.ts
 @@ -2,7 +2,11 @@ import { executeShell } from "@oh-my-pi/pi-natives";
@@ -485,7 +445,7 @@ index e6679cc..820a594 100644
  const commandFailureRetryAt = new Map<string, number>();
  const commandInFlight = new Map<string, Promise<string | undefined>>();
  const commandGeneration = new Map<string, number>();
-@@ -16,6 +20,13 @@ export type ConfigHeaderSource = Record<string, string> | ConfigHeaderResolver |
+@@ -17,6 +21,13 @@ export type ConfigHeaderSource = Record<string, string> | ConfigHeaderResolver |
  export interface ConfigHeaderResolutionOptions {
  	authHeader?: boolean;
  	apiKeyConfig?: string;
@@ -499,7 +459,7 @@ index e6679cc..820a594 100644
  }
  
  /** Identify command-backed values when collecting credentials that must be invalidated together. */
-@@ -55,7 +66,8 @@ async function executeCommand(valueConfig: string): Promise<string | undefined>
+@@ -56,7 +67,8 @@ async function executeCommand(valueConfig: string): Promise<string | undefined>
  	const command = commandKey(valueConfig);
  
  	const cached = commandResultCache.get(command);
@@ -509,7 +469,7 @@ index e6679cc..820a594 100644
  	const retryAt = commandFailureRetryAt.get(command);
  	if (retryAt !== undefined && Date.now() < retryAt) return undefined;
  
-@@ -74,7 +86,7 @@ async function executeCommand(valueConfig: string): Promise<string | undefined>
+@@ -75,7 +87,7 @@ async function executeCommand(valueConfig: string): Promise<string | undefined>
  				commandFailureRetryAt.set(command, Date.now() + COMMAND_FAILURE_RETRY_MS);
  			} else {
  				commandFailureRetryAt.delete(command);
@@ -518,7 +478,7 @@ index e6679cc..820a594 100644
  			}
  			return result;
  		})
-@@ -174,11 +186,17 @@ export function createConfigHeaderResolver(
+@@ -184,11 +196,17 @@ export function createConfigHeaderResolver(
  ): ConfigHeaderResolver | undefined {
  	const active = sources.filter((source): source is Exclude<ConfigHeaderSource, undefined> => source !== undefined);
  	if (active.length === 0 && (!options?.authHeader || !options.apiKeyConfig)) return undefined;
@@ -537,7 +497,7 @@ index e6679cc..820a594 100644
  			const next =
  				typeof source === "function"
  					? await untilAborted(signal, () => source(signal))
-@@ -186,6 +204,7 @@ export function createConfigHeaderResolver(
+@@ -196,6 +214,7 @@ export function createConfigHeaderResolver(
  			signal?.throwIfAborted();
  			if (!next) continue;
  			for (const key in next) {
@@ -546,19 +506,20 @@ index e6679cc..820a594 100644
  				hasResolved = true;
  			}
 diff --git a/packages/coding-agent/test/model-registry-command-values.test.ts b/packages/coding-agent/test/model-registry-command-values.test.ts
-index 722d362..4889ebc 100644
+index 7ec205c..a5f560f 100644
 --- a/packages/coding-agent/test/model-registry-command-values.test.ts
 +++ b/packages/coding-agent/test/model-registry-command-values.test.ts
-@@ -6,6 +6,7 @@ import { streamSimple } from "@oh-my-pi/pi-ai";
+@@ -5,6 +5,8 @@ import * as path from "node:path";
+ import { streamSimple } from "@oh-my-pi/pi-ai";
  import { withAuth } from "@oh-my-pi/pi-ai/auth-retry";
- import type { Api, Context, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
- import { buildModel } from "@oh-my-pi/pi-catalog/build";
+ import type { FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
++import { buildModel } from "@oh-my-pi/pi-catalog/build";
 +import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
  import { invalidateAllCommandConfigs, resolveConfigValue } from "@oh-my-pi/pi-coding-agent/config/resolve-config-value";
  import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
  import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-@@ -21,6 +22,11 @@ function stdoutCommand(value: string): string {
- 	return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`process.stdout.write(${JSON.stringify(value)})`)}`;
+@@ -24,6 +26,11 @@ function stdoutCommand(value: string): string {
+ 	return `!${nodeScript(`process.stdout.write(${JSON.stringify(value)})`)}`;
  }
  
 +function fileCommand(filePath: string): string {
@@ -566,11 +527,11 @@ index 722d362..4889ebc 100644
 +	return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
 +}
 +
- function trackedTokenCommand(tokenFile: string, counterFile: string): string {
+ /** Command printing the current trimmed contents of `tokenFile`; appends "1" to `counterFile` per run when given, fails on "FAIL". */
+ function tokenCommand(tokenFile: string, counterFile?: string): string {
  	if (process.platform !== "win32") {
- 		return `IFS= read -r token < ${shellQuote(tokenFile)}; printf 1 >> ${shellQuote(counterFile)}; [ "$token" = FAIL ] && exit 1; printf %s "$token"`;
-@@ -200,6 +206,243 @@ describe("ModelRegistry command-resolved models.yml values", () => {
- 		expect(await Bun.file(counterFile).text()).toBe("");
+@@ -205,6 +212,243 @@ describe("ModelRegistry command-resolved models.yml values", () => {
+ 		expect(runs(counterFile)).toBe("");
  	});
  
 +	test("provider refresh rereads a rotated command-backed API key", async () => {
@@ -700,7 +661,7 @@ index 722d362..4889ebc 100644
 +		);
 +		const cacheUpdatedAt = Math.floor(fs.statSync(modelsPath).mtimeMs) + 1_000;
 +		writeModelCache(
-+			"gateway-proxy:proxy-v2-context-v6",
++			"gateway-proxy:proxy-v2-context-v8",
 +			cacheUpdatedAt,
 +			[
 +				buildModel({
@@ -748,7 +709,7 @@ index 722d362..4889ebc 100644
 +				providers: {
 +					"gateway-proxy": {
 +						baseUrl: "https://gateway.example.com",
-+						apiKey: `!${stdoutCommand("token-b")}`,
++						apiKey: stdoutCommand("token-b"),
 +						authHeader: false,
 +						transport: "pi-native",
 +						discovery: { type: "proxy" },
@@ -758,7 +719,7 @@ index 722d362..4889ebc 100644
 +		);
 +		const cacheUpdatedAt = Math.floor(fs.statSync(modelsPath).mtimeMs) + 1_000;
 +		writeModelCache(
-+			"gateway-proxy:proxy-v2-context-v6",
++			"gateway-proxy:proxy-v2-context-v8",
 +			cacheUpdatedAt,
 +			[
 +				buildModel({
@@ -795,7 +756,7 @@ index 722d362..4889ebc 100644
 +				providers: {
 +					"gateway-proxy": {
 +						baseUrl: "https://gateway.example.com",
-+						apiKey: `!${stdoutCommand("token-a")}`,
++						apiKey: stdoutCommand("token-a"),
 +						headers: { Authorization: "Bearer explicit" },
 +						transport: "pi-native",
 +						models: [{ id: "test-model", api: "openai-completions" }],
@@ -811,18 +772,18 @@ index 722d362..4889ebc 100644
 +	});
 +
  	test("401 reruns a command-backed API key and updates live auth headers", async () => {
- 		const tokenFile = path.join(tempDir, "token.txt");
- 		const counterFile = path.join(tempDir, "counter.txt");
+ 		const { registry, model, tokenFile, counterFile } = trackedProxy("stale-key", { authHeader: true });
+ 		expect(await registry.getApiKey(model)).toBe("stale-key");
 diff --git a/packages/coding-agent/test/model-registry.test.ts b/packages/coding-agent/test/model-registry.test.ts
-index 1f9edb2..c839c79 100644
+index e5839d5..dae564c 100644
 --- a/packages/coding-agent/test/model-registry.test.ts
 +++ b/packages/coding-agent/test/model-registry.test.ts
-@@ -680,6 +680,46 @@ describe("ModelRegistry", () => {
- 			}
+@@ -366,6 +366,46 @@ describe("ModelRegistry", () => {
+ 			expect(getWithCredential.mock.calls.at(-1)).toEqual(["zhipu-coding-plan", sessionId, hints]);
  		});
  
 +		test("startup cache keeps transport override on discoverable proxy providers", () => {
-+			writeRawModelsJson({
++			writeConfig({
 +				"xllm-gateway": {
 +					baseUrl: "http://localhost:4000",
 +					apiKey: "gateway-token",
@@ -831,7 +792,7 @@ index 1f9edb2..c839c79 100644
 +				},
 +			});
 +			writeModelCache(
-+				"xllm-gateway:proxy-v2-context-v6",
++				"xllm-gateway:proxy-v2-context-v8",
 +				Date.now(),
 +				[
 +					buildModel({
@@ -861,6 +822,6 @@ index 1f9edb2..c839c79 100644
 +			expect(registry.find("xllm-gateway", "gpt-5.6-sol")?.transport).toBe("pi-native");
 +		});
 +
- 		test("pi-native provider takes its roster from the gateway", async () => {
- 			writeRawModelsJson({
- 				"openai-codex": {
+ 		test("pi-native providers take their roster from the gateway and keep the bundled one without it (#2555)", async () => {
+ 			// Background discovery once re-fetched openrouter's own catalog and dropped
+ 			// `transport: pi-native`, so `/model` switches 404'd on `${baseUrl}/chat/completions`.

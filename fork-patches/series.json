@@ -1,9 +1,9 @@
 {
-	"base": "v19.1.1",
-	"baseCommit": "31ffee513f27a01bba7d4dfbe12bae239cdc646a",
+	"base": "v19.6.1",
+	"baseCommit": "5ab17fa19e9128932c8cf8a923704e82870fd913",
 	"head": "HEAD",
-	"headCommit": "ef52fc668217a998668751781adf71f110edfe1b",
-	"generated": "2026-11-26T06:25:56.471Z",
+	"headCommit": "9c4320cede7297363ae66efd5de369ac56e5d0bd",
+	"generated": "2026-12-15T11:06:23.450Z",
 	"excluded": [
 		"bun.lock",
 		"fork-patches/"
@@ -16,7 +16,6 @@
 			"files": [
 				"docs/fork-install.md",
 				"package.json",
-				"packages/ai/test/openai-compat-user-agent.test.ts",
 				"packages/coding-agent/package.json",
 				"packages/coding-agent/src/cli/release-info.ts",
 				"packages/coding-agent/src/cli/update-cli.ts",
@@ -49,6 +48,7 @@
 				"packages/coding-agent/src/session/session-advisors.ts",
 				"packages/coding-agent/src/slash-commands/helpers/account-priority.ts",
 				"packages/coding-agent/src/slash-commands/helpers/active-oauth-account.ts",
+				"packages/coding-agent/src/ui/overlays/panels/account-manager-selector.tsx",
 				"packages/coding-agent/test/modes/components/account-manager-selector.test.ts"
 			]
 		},
@@ -58,7 +58,15 @@
 			"subject": "feat(coding-agent): show the serving account in the custom status line",
 			"files": [
 				"packages/coding-agent/src/cli/gallery-fixtures/segments.ts",
-				"packages/coding-agent/test/modes/components/status-line/component.test.ts"
+				"packages/coding-agent/src/modes/interactive/status-line.ts",
+				"packages/coding-agent/src/modes/status-line-host.ts",
+				"packages/coding-agent/src/modes/view-model/status-line/host.ts",
+				"packages/coding-agent/src/modes/view-model/status-line/types.ts",
+				"packages/coding-agent/src/ui/status/facts.ts",
+				"packages/coding-agent/src/ui/status/segments.ts",
+				"packages/coding-agent/test/modes/components/status-line/component.test.ts",
+				"packages/coding-agent/test/ui/status/status-line-account.test.ts",
+				"packages/tui/src/theme/data/symbols.json"
 			]
 		},
 		{
@@ -77,6 +85,7 @@
 				"packages/stats/src/index.ts",
 				"packages/stats/src/parser.ts",
 				"packages/stats/src/sync-worker.ts",
+				"packages/stats/test/fork-dedup.test.ts",
 				"packages/stats/test/parser-large-session.test.ts",
 				"packages/stats/test/priority-premium-requests.test.ts",
 				"packages/stats/test/reply-links.test.ts"
@@ -108,7 +117,6 @@
 				"packages/coding-agent/src/modes/controllers/event-controller.ts",
 				"packages/coding-agent/src/modes/controllers/selector-controller.ts",
 				"packages/coding-agent/src/modes/interactive-mode.ts",
-				"packages/coding-agent/src/modes/status-line-host.ts",
 				"packages/coding-agent/src/modes/types.ts",
 				"packages/coding-agent/src/session/agent-session.ts",
 				"packages/coding-agent/src/session/settings.ts",
@@ -119,13 +127,6 @@
 				"packages/coding-agent/test/event-controller-error-banner.test.ts",
 				"packages/coding-agent/test/model-discovery.test.ts",
 				"packages/coding-agent/test/modes/controllers/event-controller-superseded-agent-end.test.ts",
-				"packages/tui/src/status-line/component.ts",
-				"packages/tui/src/status-line/host.ts",
-				"packages/tui/src/status-line/segments.ts",
-				"packages/tui/src/status-line/types.ts",
-				"packages/tui/src/theme/symbols.ts",
-				"packages/tui/src/theme/theme-class.ts",
-				"packages/tui/test/status-line-model.test.ts",
 				"packages/utils/src/postmortem.ts"
 			]
 		},
@@ -154,7 +155,6 @@
 			"files": [
 				".gitignore",
 				"docs/models.md",
-				"docs/tools/bash.md",
 				"packages/ai/src/auth-gateway/caller-options.ts",
 				"packages/ai/src/auth/affinity.ts",
 				"packages/ai/src/auth/cascade.ts",
@@ -179,9 +179,6 @@
 				"packages/ai/src/types.ts",
 				"packages/ai/test/anthropic-post-upload-reset.test.ts",
 				"packages/ai/test/anthropic-stream-timeout.test.ts",
-				"packages/ai/test/claude-block-healing.test.ts",
-				"packages/catalog/test/build.test.ts",
-				"packages/coding-agent/src/task/settings.ts",
 				"packages/coding-agent/src/thread/services/auth-protocol.ts",
 				"packages/coding-agent/src/thread/services/auth-remote.ts",
 				"packages/coding-agent/src/thread/services/auth.ts"

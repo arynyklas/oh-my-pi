@@ -1,17 +1,17 @@
 diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
-index bce989f..4532ca7 100644
+index 5d1f0df..2f2a65a 100644
 --- a/packages/coding-agent/src/main.ts
 +++ b/packages/coding-agent/src/main.ts
-@@ -40,6 +40,7 @@ import {
- import { applyExtensionFlags, type ExtensionFlagSink } from "./cli/extension-flags";
- import { processFileArguments } from "./cli/file-processor";
+@@ -37,6 +37,7 @@ import { applyExtensionFlags, type ExtensionFlagSink } from "./cli/extension-fla
+ import { isSessionPathArg } from "./cli/flag-tables";
+ import type * as FileProcessor from "./cli/file-processor";
  import { buildInitialMessage } from "./cli/initial-message";
 +import { getLatestReleaseForVersion, isForkVersion } from "./cli/release-info";
- import { formatKeyHint, KeybindingsManager } from "@oh-my-pi/pi-tui/app-keybindings";
- import type { SessionPickerOptions } from "@oh-my-pi/pi-tui/apps/session-picker";
- import { fetchBuild } from "./cli/build-service";
-@@ -277,7 +278,7 @@ function writeStartupWarning(warning: string): void {
- 	process.stderr.write(`${chalk.yellow(`Warning: ${warning}`)}\n`);
+ import { KeybindingsManager } from "./config/keybindings/keybindings";
+ import { formatKeyHint } from "./ui/keys/hints";
+ import type { SessionPickerOptions } from "./modes/view-model/apps/session-picker";
+@@ -318,13 +319,19 @@ function isRpcMode(mode: Args["mode"]): mode is "rpc" | "rpc-ui" {
+ 	return mode === "rpc" || mode === "rpc-ui";
  }
  
 -async function checkForNewVersion(currentVersion: string): Promise<string | undefined> {
@@ -19,9 +19,8 @@ index bce989f..4532ca7 100644
  	if (!cfgStartupCheckUpdate.get(settings) && !cfgUpdateAuto.get(settings)) {
  		return;
  	}
-@@ -285,6 +286,12 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
- 		// Checkouts update through git and a manager (Tern) updates its omp itself:
- 		// "run omp update" would be wrong advice for both.
+ 	try {
+ 		// Checkouts update through git and a manager (Tern) updates its own omp.
  		if (isSourceCheckout() || (await managedInstallName(process.execPath))) return;
 +		// Fork builds track the fork's GitHub release line, never upstream's
 +		// build service or npm.
@@ -30,21 +29,21 @@ index bce989f..4532ca7 100644
 +			return Bun.semver.order(release.version, currentVersion) > 0 ? release.version : undefined;
 +		}
  		const channel = cfgUpdateChannel.get(settings);
- 		// A compiled binary updates from the build service; naming the running
- 		// version lets the service prepare the patch `omp update` will then use.
+ 		// Naming the running version lets the build service prepare the patch `omp update` will use.
+ 		let version: string;
 diff --git a/packages/coding-agent/src/modes/controllers/command-controller.ts b/packages/coding-agent/src/modes/controllers/command-controller.ts
-index 73eb577..3107fe3 100644
+index 1b0fbc5..9e2deaa 100644
 --- a/packages/coding-agent/src/modes/controllers/command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/command-controller.ts
-@@ -2680,6 +2680,7 @@ export function renderUsageReports(
+@@ -2830,6 +2830,7 @@ export function renderUsageReports(
  	resolveActiveAccount?: (provider: string) => OAuthAccountIdentity | undefined,
  	usageModelSelectors: readonly string[] = [],
  	unavailableAccounts: readonly UnavailableUsageAccount[] = [],
 +	resolveDefaultAccount?: (provider: string) => OAuthAccountIdentity | undefined,
  ): string {
- 	const displayReports = collapseSharedUsageReports(reports);
+ 	const displayReports = bindExhaustedUsageWindows(collapseSharedUsageReports(reports));
  	const lines: string[] = [];
-@@ -2770,6 +2771,10 @@ export function renderUsageReports(
+@@ -2925,6 +2926,10 @@ export function renderUsageReports(
  		if (activeAccountLabel) {
  			lines.push(`  ${uiTheme.fg("accent", "in use by this session:")} ${activeAccountLabel}`);
  		}
@@ -56,34 +55,34 @@ index 73eb577..3107fe3 100644
  		if (reportingModels.length > 0) {
  			lines.push(`  ${uiTheme.fg("accent", "Models with usage data")}`);
 diff --git a/packages/coding-agent/src/modes/controllers/event-controller.ts b/packages/coding-agent/src/modes/controllers/event-controller.ts
-index 754e2b4..cde9ee4 100644
+index 337c1c0..a0de3dc 100644
 --- a/packages/coding-agent/src/modes/controllers/event-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/event-controller.ts
-@@ -69,6 +69,7 @@ import {
- import {
- 	assistantHasVisibleContent,
+@@ -52,6 +52,7 @@ import {
+ 	assistantShowsError,
  	assistantUsageIsBilled,
+ 	normalizeToolArgs,
 +	resolveAssistantErrorPresentation,
  	splitAssistantMessageToolTimeline,
- } from "@oh-my-pi/pi-tui/chat/transcript-render-helpers";
- import { isWarpCliAgentProtocolActive } from "../warp-events";
-@@ -308,6 +309,7 @@ export class EventController {
+ } from "../../session/transcript/transcript-render-helpers";
+ import type { NotificationRule } from "../../session/transcript/ttsr-notification";
+@@ -432,6 +433,7 @@ export class EventController {
  	// restored when the banner clears at the next `agent_start` (see
  	// #handleMessageEnd / #handleAgentStart).
- 	#pinnedErrorComponent: AssistantMessageComponent | undefined = undefined;
+ 	#pinnedErrorComponent: AssistantView | undefined = undefined;
 +	#terminalErrorPresented = false;
- 	#pinnedErrorMessage: AssistantMessage | undefined = undefined;
- 	#restorePinnedErrorInline = true;
- 	#retrySupersededAssistantComponents = new Map<string, AssistantMessageComponent>();
-@@ -1303,6 +1305,7 @@ export class EventController {
- 			this.#showingAsyncWait = false;
- 			this.ctx.setWorkingMessage();
- 		}
+ 	/**
+ 	 * The pinned turn's message and the error text it ended with: giving up, the session may
+ 	 * rewrite the message's own errorMessage ("Retry budget exhausted after …").
+@@ -1885,6 +1887,7 @@ export class EventController {
+ 		if (this.#workingIntentCallId !== undefined || this.#waitPhase !== undefined) this.ctx.setWorkingMessage();
+ 		this.#waitPhase = undefined;
+ 		this.#resetToolIntents();
 +		this.#terminalErrorPresented = false;
  		this.#readToolCallArgs.clear();
  		this.#readToolCallAssistantComponents.clear();
  		this.#resetReadGroup();
-@@ -2110,15 +2113,18 @@ export class EventController {
+@@ -2823,27 +2826,30 @@ export class EventController {
  			// errors are known intermediate attempts: hide them entirely while
  			// session recovery continues, but retain the component so a terminal
  			// retry-cap event can promote its final error into the one banner.
@@ -91,27 +90,51 @@ index 754e2b4..cde9ee4 100644
 -				const recoverableEmptyOutput =
 -					!event.message.errorMessage.startsWith("Retry budget exhausted") &&
 -					AIError.is(AIError.classifyMessage(event.message), AIError.Flag.EmptyResponse);
--				this.#lastAssistantComponent?.setErrorPinned(true);
--				this.#pinnedErrorComponent = this.#lastAssistantComponent;
--				this.#pinnedErrorMessage = event.message;
+-				lastAssistant.errorPinned.set(true);
+-				this.#pinnedErrorComponent = lastAssistant;
+-				this.#pinnedError = { message: event.message, text: event.message.errorMessage };
 -				this.#restorePinnedErrorInline = !recoverableEmptyOutput;
--				if (!recoverableEmptyOutput) this.ctx.showPinnedError(event.message.errorMessage);
+-				if (!recoverableEmptyOutput) {
+-					const usageLimit = AIError.is(AIError.classifyMessage(event.message), AIError.Flag.UsageLimit);
+-					const model = this.ctx.viewSession.model;
+-					this.#pinError(
+-						usageLimit
+-							? usageLimitLabel(
+-									event.message.errorMessage,
+-									event.message.provider,
+-									model?.provider === event.message.provider ? model.baseUrl : undefined,
+-								)
+-							: event.message.errorMessage,
+-						event.message,
+-					);
 +			if (event.message.stopReason === "error" && !isSilentAbort(event.message)) {
 +				this.#terminalErrorPresented = true;
 +				if (event.message.errorMessage) {
 +					const recoverableEmptyOutput =
 +						!event.message.errorMessage.startsWith("Retry budget exhausted") &&
 +						AIError.is(AIError.classifyMessage(event.message), AIError.Flag.EmptyResponse);
-+					this.#lastAssistantComponent?.setErrorPinned(true);
-+					this.#pinnedErrorComponent = this.#lastAssistantComponent;
-+					this.#pinnedErrorMessage = event.message;
++					lastAssistant.errorPinned.set(true);
++					this.#pinnedErrorComponent = lastAssistant;
++					this.#pinnedError = { message: event.message, text: event.message.errorMessage };
 +					this.#restorePinnedErrorInline = !recoverableEmptyOutput;
-+					if (!recoverableEmptyOutput) this.ctx.showPinnedError(event.message.errorMessage);
-+				}
++					if (!recoverableEmptyOutput) {
++						const usageLimit = AIError.is(AIError.classifyMessage(event.message), AIError.Flag.UsageLimit);
++						const model = this.ctx.viewSession.model;
++						this.#pinError(
++							usageLimit
++								? usageLimitLabel(
++										event.message.errorMessage,
++										event.message.provider,
++										model?.provider === event.message.provider ? model.baseUrl : undefined,
++									)
++								: event.message.errorMessage,
++							event.message,
++						);
++					}
+ 				}
  			}
- 			this.ctx.statusLine.invalidate();
- 			this.ctx.ui.requestRender();
-@@ -2455,6 +2461,19 @@ export class EventController {
+ 			this.ctx.statusLine.refresh();
+@@ -3204,6 +3210,19 @@ export class EventController {
  			});
  		}
  	}
@@ -131,18 +154,19 @@ index 754e2b4..cde9ee4 100644
  	/**
  	 * A model loop stopped and the run goes on. Nothing is torn down and the
  	 * program status stays `working`: the session's own continuation follows
-@@ -2470,7 +2489,6 @@ export class EventController {
+@@ -3220,7 +3239,6 @@ export class EventController {
  		// earlier queued panels would otherwise render out of order much later.
  		this.ctx.flushPendingCommandOutput();
  	}
 -
  	async #handleAgentEnd(event: Extract<AgentSessionEvent, { type: "agent_end" }>): Promise<void> {
- 		const stoppedWaiting = this.#stoppedWaiting;
- 		this.#stoppedWaiting = false;
-@@ -2503,7 +2521,14 @@ export class EventController {
+ 		this.#dropStalePendingReply();
+ 		const viewIsMain = this.ctx.viewSession === this.ctx.session;
+@@ -3249,7 +3267,15 @@ export class EventController {
+ 				);
  			}
  		} else {
- 			if (!runActive) setRunStatus(this.#settledRunStatus(event));
++			const runActive = viewIsMain && this.ctx.session.isRunActive;
 +			// A stale end whose successor run is already live must not raise its error over the new run.
 +			const fallback = runActive || this.#terminalErrorPresented ? undefined : this.#agentEndErrorMessage(event);
  			await this.#finishAgentEnd(event);
@@ -152,9 +176,9 @@ index 754e2b4..cde9ee4 100644
 +				this.ctx.showError(sanitizedFallback);
 +			}
  		}
+ 		reportProgramResume();
  		// This run may be extension-started while the main input loop remains
- 		// asleep. Do not await session-idle from its own event.
-@@ -2894,6 +2919,7 @@ export class EventController {
+@@ -3702,6 +3728,7 @@ export class EventController {
  		}
  		this.#clearRetrySupersededAssistantComponents();
  		if (!event.success) {
@@ -163,10 +187,10 @@ index 754e2b4..cde9ee4 100644
  				const terminalError = this.#restorePinnedErrorInline
  					? `Retry failed after ${event.attempt} attempts: ${event.finalError || pinnedError || "Unknown error"}`
 diff --git a/packages/coding-agent/src/modes/controllers/selector-controller.ts b/packages/coding-agent/src/modes/controllers/selector-controller.ts
-index 20562b0..4104271 100644
+index 2ca7fad..d8fa92c 100644
 --- a/packages/coding-agent/src/modes/controllers/selector-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/selector-controller.ts
-@@ -63,6 +63,11 @@ import { findSessionContinuation, readSessionInfo, type SessionInfo } from "../.
+@@ -83,6 +83,11 @@ import { sessionLeafCounts } from "../../session/conversation-tree";
  import { SessionManager } from "../../session/session-manager";
  import { loadPinnedSessionIds, setSessionPinned } from "../../session/session-pins";
  import { FileSessionStorage } from "../../session/session-storage";
@@ -176,29 +200,29 @@ index 20562b0..4104271 100644
 +	setDefaultAccount,
 +} from "../../slash-commands/helpers/account-priority";
  import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpers/logout";
- import type { LogoutAccount } from "@oh-my-pi/pi-tui/overlays/logout-account-selector";
- import { describeRedeemOutcome, toResetUsageAccounts } from "../../slash-commands/helpers/reset-usage";
-@@ -91,6 +96,11 @@ import { copyToClipboard } from "../../utils/clipboard";
+ import { connectedProviderName } from "../view-model/chrome/format";
+ import type { LogoutAccount, LogoutAccountAction } from "../view-model/overlays/logout-account-selector";
+@@ -110,6 +115,11 @@ import { copyToClipboard } from "../../utils/clipboard";
+ import { feedback } from "../view-model/chrome/status-notice";
  import { openPath } from "../../utils/open";
  import { setSessionTerminalTitle } from "../../utils/title-generator";
- import { getAssistantMessageLinkTargets } from "@oh-my-pi/pi-tui/prompt/interactive-context-helpers";
 +import {
 +	type AccountManagerActionResult,
 +	type AccountManagerEventRow,
-+	AccountManagerSelectorComponent,
-+} from "../components/account-manager-selector";
- import { type AdvisorConfigDeps, AdvisorConfigOverlayComponent } from "@oh-my-pi/pi-tui/overlays/advisor-config";
++	AccountManagerSelector,
++} from "../../ui/overlays/panels/account-manager-selector";
  import { createAgentsHubDeps } from "../agents-hub-deps";
  import { getEditorCommand, openInEditor } from "../../utils/external-editor";
-@@ -120,6 +130,7 @@ import { TranscriptBlock } from "@oh-my-pi/pi-tui/chrome/transcript-container";
- import { TreeSelectorComponent } from "@oh-my-pi/pi-tui/overlays/tree-selector";
- import { ThinkingSelectorComponent } from "@oh-my-pi/pi-tui/overlays/thinking-selector";
- import { UsageDashboardComponent } from "@oh-my-pi/pi-tui/overlays/usage-dashboard";
-+import { formatCompactQuota } from "@oh-my-pi/pi-tui/overlays/advisor-config";
- import { renderUsageReports } from "./command-controller";
- import type { SessionObserverRegistry } from "@oh-my-pi/pi-tui/overlays/session-observer-registry";
- 
-@@ -465,6 +476,7 @@ export class SelectorController {
+ import { collapseSharedUsageReports } from "../../session/usage-display";
+@@ -122,6 +132,7 @@ import { createExtensionDashboardRuntime } from "../components/extensions/dashbo
+ import { type ModelRoleSelectionScope } from "../view-model/overlays/model-hub";
+ import { createModelBrowserSource } from "../model-browser-source";
+ import { formatSessionContinuationNotice } from "../persistence-failure";
++import { formatCompactQuota } from "../../advisor/advisor-config-types";
+ import { type ResetUsageAccount } from "../view-model/overlays/reset-usage-selector";
+ import type { BranchVariantPath, RewindOpen } from "../view-model/overlays/rewind-selector";
+ import type { SubmenuOption } from "../../config/settings-defs";
+@@ -628,6 +639,7 @@ export class SelectorController {
  					provider => (provider === currentProvider ? activeAccount : undefined),
  					usageModelSelectors,
  					unavailableAccounts,
@@ -206,8 +230,8 @@ index 20562b0..4104271 100644
  				),
  			// A rejection leaves the dashboard up with "History unavailable" in place of the heatmap.
  			loadActivity: async (push, signal) => {
-@@ -2543,6 +2555,146 @@ export class SelectorController {
- 		});
+@@ -2842,6 +2854,143 @@ export class SelectorController {
+ 		);
  	}
  
 +	/**
@@ -283,81 +307,78 @@ index 20562b0..4104271 100644
 +			return rows.sort((left, right) => left.event.atMs - right.event.atMs);
 +		};
 +
-+		this.showSelector(done => {
-+			const selector = new AccountManagerSelectorComponent({
-+				providerName,
-+				credentialSource,
-+				// Re-read after every edit: releasing session stickies can change
-+				// which row is active, so a cached list would lie.
-+				accounts: () => toSessionPinAccounts(authStorage.oauth.accounts(providerId, session.sessionId)),
-+				events: collectEventRows,
-+				quotaFor: account =>
-+					usageReports.length === 0
-+						? undefined
-+						: (formatCompactQuota(
-+								providerId,
-+								collapseSharedUsageReports(usageReports),
-+								Date.now(),
-+								(report, limit) => limitMatchesActiveAccount(report, limit, account),
-+							) ?? undefined),
-+				isDefault: account => authStorage.getDefaultAccountCredentialId(providerId) === account.credentialId,
-+				priorityRank: account => {
-+					const index = authStorage.getAccountPriorityCredentialIds(providerId).indexOf(account.credentialId);
-+					return index >= 0 ? index + 1 : undefined;
-+				},
-+				onSetDefault: (account): AccountManagerActionResult => {
-+					const chosen = setDefaultAccount(priorityContext, account);
-+					this.ctx.statusLine.invalidate();
-+					if (authStorage.getDefaultAccountCredentialId(providerId) !== account.credentialId) {
++		this.#showInEditorArea(
++			done =>
++				AccountManagerSelector({
++					providerName,
++					credentialSource,
++					// Re-read after every edit: releasing session stickies can change
++					// which row is active, so a cached list would lie.
++					accounts: () => toSessionPinAccounts(authStorage.oauth.accounts(providerId, session.sessionId)),
++					events: collectEventRows,
++					quotaFor: account =>
++						usageReports.length === 0
++							? undefined
++							: (formatCompactQuota(
++									providerId,
++									collapseSharedUsageReports(usageReports),
++									Date.now(),
++									(report, limit) => limitMatchesActiveAccount(report, limit, account),
++								) ?? undefined),
++					isDefault: account => authStorage.getDefaultAccountCredentialId(providerId) === account.credentialId,
++					priorityRank: account => {
++						const index = authStorage.getAccountPriorityCredentialIds(providerId).indexOf(account.credentialId);
++						return index >= 0 ? index + 1 : undefined;
++					},
++					onSetDefault: (account): AccountManagerActionResult => {
++						const chosen = setDefaultAccount(priorityContext, account);
++						this.ctx.statusLine.refresh();
++						if (authStorage.getDefaultAccountCredentialId(providerId) !== account.credentialId) {
++							return {
++								message: `${account.label} is no longer available (selector ${chosen}).`,
++								tone: "warning",
++							};
++						}
++						return { message: `Default account for ${providerName} is now ${account.label}.`, tone: "info" };
++					},
++					onClearDefault: (): AccountManagerActionResult => {
++						const hadPriority = clearDefaultAccount(priorityContext);
++						this.ctx.statusLine.refresh();
 +						return {
-+							message: `${account.label} is no longer available (selector ${chosen}).`,
-+							tone: "warning",
++							message: hadPriority
++								? `Cleared the default account and priority order for ${providerName}.`
++								: `Cleared the default account for ${providerName}.`,
++							tone: "info",
 +						};
-+					}
-+					return { message: `Default account for ${providerName} is now ${account.label}.`, tone: "info" };
-+				},
-+				onClearDefault: (): AccountManagerActionResult => {
-+					const hadPriority = clearDefaultAccount(priorityContext);
-+					this.ctx.statusLine.invalidate();
-+					return {
-+						message: hadPriority
-+							? `Cleared the default account and priority order for ${providerName}.`
-+							: `Cleared the default account for ${providerName}.`,
-+						tone: "info",
-+					};
-+				},
-+				onMove: (account, delta): AccountManagerActionResult => {
-+					const move = moveAccountPriority(priorityContext, account, delta);
-+					if (!move.moved) {
++					},
++					onMove: (account, delta): AccountManagerActionResult => {
++						const move = moveAccountPriority(priorityContext, account, delta);
++						if (!move.moved) {
++							return {
++								message: `${account.label} is already ${delta < 0 ? "first" : "last"} in the priority order.`,
++								tone: "warning",
++							};
++						}
++						this.ctx.statusLine.refresh();
 +						return {
-+							message: `${account.label} is already ${delta < 0 ? "first" : "last"} in the priority order.`,
-+							tone: "warning",
++							message: `${account.label} is now priority ${move.rank} of ${move.total} for ${providerName}.`,
++							tone: "info",
 +						};
-+					}
-+					this.ctx.statusLine.invalidate();
-+					return {
-+						message: `${account.label} is now priority ${move.rank} of ${move.total} for ${providerName}.`,
-+						tone: "info",
-+					};
-+				},
-+				onCancel: () => {
-+					done();
-+					this.ctx.ui.requestRender();
-+				},
-+				requestRender: () => this.ctx.ui.requestRender(),
-+			});
-+			return { component: selector, focus: selector };
-+		});
++					},
++					onCancel: done,
++				}),
++			root => root,
++		);
 +	}
 +
  	async showResetUsageSelector(): Promise<void> {
  		const session = this.ctx.session;
- 		this.ctx.showStatus("Checking saved rate-limit resets…", { dim: true });
+ 		let statuses: ResetCreditAccountStatus[];
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
-index 4548151..645237a 100644
+index 3f73b71..589f9a2 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive-mode.ts
-@@ -9951,6 +9951,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -8074,6 +8074,10 @@ export class InteractiveMode implements InteractiveModeContext {
  		return this.#selectorController.showSessionPinSelector();
  	}
  
@@ -368,88 +389,11 @@ index 4548151..645237a 100644
  	showResetUsageSelector(): Promise<void> {
  		return this.#selectorController.showResetUsageSelector();
  	}
-diff --git a/packages/coding-agent/src/modes/status-line-host.ts b/packages/coding-agent/src/modes/status-line-host.ts
-index 8b29c13..84b3574 100644
---- a/packages/coding-agent/src/modes/status-line-host.ts
-+++ b/packages/coding-agent/src/modes/status-line-host.ts
-@@ -3,7 +3,7 @@ import { Settings, settings } from "../config/settings";
- import type { AgentSession } from "../session/agent-session";
- import { getSessionCompactionBoundaries } from "../session/context-usage-runtime";
- import { claimResetExpiryNotice, classifyResetExpiry } from "../session/reset-expiry";
--import { limitMatchesActiveAccount } from "../slash-commands/helpers/active-oauth-account";
-+import { formatAccountLabelAmong, limitMatchesActiveAccount } from "../slash-commands/helpers/active-oauth-account";
- import { resolveActiveRepoContextSync } from "../utils/active-repo-context";
- import { GH_COMMAND_TIMEOUT_MS, github } from "../utils/github";
- import { calculateTokensPerSecond } from "../utils/token-rate";
-@@ -30,7 +30,9 @@ import { cfgGoalStatusInFooter } from "../goals/settings";
-  * fixtures) still render; a live `AgentSession` satisfies it structurally.
-  */
- export type StatusLineHostSession = StatusLineSession &
--	Partial<Pick<AgentSession, "settings" | "modelRegistry" | "sessionId" | "fetchUsageReports">>;
-+	Partial<
-+		Pick<AgentSession, "settings" | "modelRegistry" | "sessionId" | "fetchUsageReports" | "getAdvisorAccountBindings">
-+	>;
- 
- /** Application policy and runtime services consumed by the portable status renderer. */
- export const statusLineHost: StatusLineHost<StatusLineHostSession> = {
-@@ -67,6 +69,52 @@ export const statusLineHost: StatusLineHost<StatusLineHostSession> = {
- 		const sticky = authStorage?.sessions?.sticky?.(provider, session.sessionId);
- 		return sticky?.credentialId !== undefined ? { credentialId: sticky.credentialId } : undefined;
- 	},
-+	/**
-+	 * `oauth.accounts` marks only the session-sticky row `active`, so the
-+	 * chip stays hidden until the session has really resolved a credential —
-+	 * unlike `oauth.identity`, which falls back to the first stored
-+	 * row and would name an account no request has used yet. Fallover is
-+	 * decided on durable credential ids, not labels: two subscriptions can
-+	 * share one email, and the one-shot
-+	 * `AuthStorage.consumeDefaultAccountFallover` notice belongs to the
-+	 * session's warning, not to a chip that must keep flagging it all session.
-+	 */
-+	resolveAccountStatus: session => {
-+		const provider = session.state.model?.provider ?? session.model?.provider;
-+		const authStorage = session.modelRegistry?.authStorage;
-+		if (!provider || !authStorage) return null;
-+		const stored = authStorage.oauth.accounts(provider, session.sessionId);
-+		const active = stored.find(account => account.active);
-+		if (!active) return null;
-+		const label = formatAccountLabelAmong(active, stored);
-+		if (!label) return null;
-+		const defaultCredentialId = authStorage.getDefaultAccountCredentialId(provider);
-+		const fellBack = defaultCredentialId !== undefined && defaultCredentialId !== active.credentialId;
-+		// Advisors run as their own provider sessions, so each can be stuck to a
-+		// different credential than the primary (usage fallover hits them
-+		// independently, and an advisor can be configured on another provider
-+		// entirely). Every live advisor binding is reported — a match with the
-+		// primary is the confirmation the chip exists for — but advisors sharing
-+		// one account collapse into a single chip so a wide roster costs one
-+		// cell, not one per advisor.
-+		// Optional invocation: lightweight session doubles in tests need not
-+		// implement the accessor.
-+		const advisors: { slug: string; label: string; fellBack: boolean }[] = [];
-+		for (const binding of session.getAdvisorAccountBindings?.() ?? []) {
-+			const advisorStored = authStorage.oauth.accounts(binding.provider, binding.providerSessionId);
-+			const advisorAccount = advisorStored.find(account => account.active);
-+			if (!advisorAccount) continue;
-+			const advisorLabel = formatAccountLabelAmong(advisorAccount, advisorStored);
-+			if (!advisorLabel || advisors.some(entry => entry.label === advisorLabel)) continue;
-+			const advisorDefaultId = authStorage.getDefaultAccountCredentialId(binding.provider);
-+			advisors.push({
-+				slug: binding.slug,
-+				label: advisorLabel,
-+				fellBack: advisorDefaultId !== undefined && advisorDefaultId !== advisorAccount.credentialId,
-+			});
-+		}
-+		return advisors.length > 0 ? { label, fellBack, advisors } : { label, fellBack };
-+	},
- 	canFetchUsageReports: session => typeof session.fetchUsageReports === "function",
- 	fetchUsageReports: (session, signal) => session.fetchUsageReports?.(signal) ?? Promise.resolve(null),
- 	resolveActiveRepo: resolveActiveRepoContextSync,
 diff --git a/packages/coding-agent/src/modes/types.ts b/packages/coding-agent/src/modes/types.ts
-index 89e84b0..19e3e74 100644
+index 8bc22ea..a56ac70 100644
 --- a/packages/coding-agent/src/modes/types.ts
 +++ b/packages/coding-agent/src/modes/types.ts
-@@ -682,6 +682,7 @@ export interface InteractiveModeContext {
+@@ -1116,6 +1116,7 @@ export interface InteractiveModeContext {
  	handleSessionDeleteCommand(): Promise<void>;
  	showOAuthSelector(mode: "login" | "logout", providerId?: string): Promise<void>;
  	showSessionPinSelector(): Promise<void>;
@@ -458,26 +402,26 @@ index 89e84b0..19e3e74 100644
  	showProviderSetup(): Promise<void>;
  	showHookConfirm(title: string, message: string, dialogOptions?: InteractiveSelectorDialogOptions): Promise<boolean>;
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index 5d053c3..9263528 100644
+index 14dc17c..8262253 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
-@@ -247,6 +247,7 @@ import { hasLiveOwnedService } from "../launch/services";
- import { USER_AWAIT_ID } from "../registry/agent-awaits";
- import { type AgentRef, AgentRegistry, type AgentRegistryApi } from "../registry/agent-registry";
- import { cfgSecretsEnabled } from "../secrets/settings";
+@@ -293,6 +293,7 @@ import {
+ 	agentTranscriptStorage,
+ } from "../registry/agent-registry";
+ import { cfgSecretsEnabled, isSecretsScannerEnabled } from "../secrets/settings";
 +import { formatDefaultAccountFalloverNotice } from "../slash-commands/helpers/active-oauth-account";
  import { releaseSharpshooterSession } from "../sharpshooter/backend";
  import { flushSharpshooterExtraction } from "../sharpshooter/extract";
  import { toolReadsSkillUris } from "../system-prompt";
-@@ -481,6 +482,7 @@ import {
- import { checkCodexBalance, readResetMarker, resetLockPath, withResetFence } from "./reset-fence";
+@@ -565,6 +566,7 @@ import {
+ import { checkCodexBalance, logResetSpend, readResetMarker, resetLockPath, withResetFence } from "./reset-fence";
  import type { ServingModel } from "./retry-fallback-chains";
  import {
 +	type AdvisorAccountBinding,
  	type AdvisorCatchupOptions,
  	type AdvisorStats,
  	type AdvisorStatusOverviewEntry,
-@@ -545,7 +547,12 @@ import { YieldQueue } from "./yield-queue";
+@@ -666,7 +668,12 @@ import { type IdleDelivery, YieldQueue, yieldQueueStaleMessage } from "./yield-q
  
  export * from "./agent-session-events";
  export * from "./agent-session-types";
@@ -491,7 +435,7 @@ index 5d053c3..9263528 100644
  
  const SESSION_STOP_CONTINUATION_CAP = 8;
  /** Assistant thinking+reply words a deferred auto-title waits for before retitling from context. */
-@@ -5236,6 +5243,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6156,6 +6163,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					this.sessionId,
  					assistantMsg.provider,
  				);
@@ -512,7 +456,7 @@ index 5d053c3..9263528 100644
  			}
  			if (event.message.role === "toolResult") {
  				const { toolName, toolCallId, isError, content } = event.message;
-@@ -16956,6 +16977,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -19450,6 +19471,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#advisors.getAdvisorStatusOverview();
  	}
  
@@ -529,22 +473,22 @@ index 5d053c3..9263528 100644
  	getAdvisorCost(): number {
  		return this.#advisors.getAdvisorCost();
 diff --git a/packages/coding-agent/src/session/settings.ts b/packages/coding-agent/src/session/settings.ts
-index 4468344..fb898b6 100644
+index 9ccd3db..efc36b4 100644
 --- a/packages/coding-agent/src/session/settings.ts
 +++ b/packages/coding-agent/src/session/settings.ts
-@@ -32,8 +32,8 @@ import { formatKeyHint } from "@oh-my-pi/pi-tui/app-keybindings";
- import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "@oh-my-pi/pi-tui/thinking";
+@@ -37,8 +37,8 @@ import { formatKeyHint } from "../ui/keys/hints";
+ import { AUTO_THINKING, getConfiguredThinkingLevelMetadata, getThinkingLevelMetadata } from "../thinking/levels";
  
  const EMPTY_NUMBER_RECORD: Record<string, number> = {};
 -const EMPTY_STRING_ARRAYS_RECORD: Record<string, string[]> = {};
  const EMPTY_STRING_RECORD: Record<string, string> = {};
 +const EMPTY_STRING_ARRAYS_RECORD: Record<string, string[]> = {};
- const DEFAULT_TOOL_CALL_LOOP_EXEMPT_TOOLS: string[] = ["wait"];
+ const DEFAULT_TOOL_CALL_LOOP_EXEMPT_TOOLS: string[] = ["wait", "vibe_wait"];
  
  /** Scope of the resume picker's current-folder list. */
-@@ -220,6 +220,32 @@ effect(cfgProvidersMaxInFlightRequests, limits =>
- 	configureProviderMaxInFlightRequests(normalizeProviderMaxInFlightRequests(limits)),
- );
+@@ -261,6 +261,32 @@ effect(cfgProvidersMaxInFlightRequests, limits =>
+ // through the session/settings graph.
+ installDaemonProviderSlotBroker();
  
 +export const cfgProvidersDefaultAccount = register({
 +	id: "providers.defaultAccount",
@@ -576,11 +520,11 @@ index 4468344..fb898b6 100644
  	id: "images.describeForTextModels",
  	type: "boolean",
 diff --git a/packages/coding-agent/src/slash-commands/builtin-session.ts b/packages/coding-agent/src/slash-commands/builtin-session.ts
-index 7cfde4d..e3c8864 100644
+index 3e7292c..d18177f 100644
 --- a/packages/coding-agent/src/slash-commands/builtin-session.ts
 +++ b/packages/coding-agent/src/slash-commands/builtin-session.ts
-@@ -183,6 +183,65 @@ async function handleSessionPinCommand(
- 	await output(`Pinned ${account.label} to this session for ${providerName}.`);
+@@ -237,6 +237,65 @@ async function sessionUnpinReply(session: AgentSession): Promise<string> {
+ 		: `Unpinned the ${providerName} account; selection is automatic again.`;
  }
  
 +/** Refusal shared by both `/account` surfaces, so the removed verbs are uniformly unavailable. */
@@ -645,7 +589,7 @@ index 7cfde4d..e3c8864 100644
  /**
   * Start (or reuse) the stats dashboard for this session. The Frustration page
   * judges through this session's settings and registry; its cost lands on this
-@@ -331,6 +390,31 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
+@@ -547,6 +606,29 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
  			clearSubmittedText(runtime);
  		},
  	},
@@ -664,42 +608,32 @@ index 7cfde4d..e3c8864 100644
 +		// autocomplete still offers generic argument completion after the space;
 +		// with `subcommands` gone it never suggests `default`/`priority`.
 +		allowArgs: true,
-+		handleTui: async (command, runtime) => {
++		handleTui: thenClear(async (ctx, command) => {
 +			if (command.args.trim()) {
-+				runtime.ctx.showStatus(ACCOUNT_NO_ARGS_MESSAGE);
-+				runtime.ctx.editor.setText("");
++				ctx.showStatus(ACCOUNT_NO_ARGS_MESSAGE);
 +				return;
 +			}
-+			await runtime.ctx.showAccountManager();
-+			runtime.ctx.editor.setText("");
-+		},
++			await ctx.showAccountManager();
++		}),
 +	},
  	{
  		name: "jobs",
- 		icon: "jobs",
+ 		inline: true,
 diff --git a/packages/coding-agent/test/acp-builtins.test.ts b/packages/coding-agent/test/acp-builtins.test.ts
-index 56c9ee8..f7a4b76 100644
+index a2c862a..a5ef228 100644
 --- a/packages/coding-agent/test/acp-builtins.test.ts
 +++ b/packages/coding-agent/test/acp-builtins.test.ts
-@@ -77,6 +77,7 @@ interface FakeAcpBuiltinSession {
- 	getAvailableModels(): Array<{ provider: string; id: string; contextWindow?: number }>;
- 	scopedModels: Array<{ model: { provider: string; id: string } }>;
- 	modelRegistry: {
-+		authStorage: { getDefaultAccountIdentity: (provider: string) => undefined };
- 		getAll(): Array<{ provider: string; id: string; contextWindow?: number }>;
- 		getAvailable(): Array<{ provider: string; id: string; contextWindow?: number }>;
- 	};
-@@ -185,6 +186,7 @@ function createRuntime() {
- 		getAvailableModels: () => [] as Array<{ provider: string; id: string; contextWindow?: number }>,
+@@ -112,6 +112,7 @@ function createRuntime() {
+ 		getAvailableModels: (): FakeModel[] => [],
  		scopedModels: [],
  		modelRegistry: {
 +			authStorage: { getDefaultAccountIdentity: () => undefined },
- 			getAll: () => session.getAvailableModels(),
- 			getAvailable: () => session.getAvailableModels(),
- 		},
+ 			getAll: (): FakeModel[] => session.getAvailableModels(),
+ 			getAvailable: (): FakeModel[] => session.getAvailableModels(),
+ 			awaitBackgroundRefresh: async () => {},
 diff --git a/packages/coding-agent/test/builtin-slash-commands.test.ts b/packages/coding-agent/test/builtin-slash-commands.test.ts
 new file mode 100644
-index 0000000..6f411ef
+index 0000000..f785189
 --- /dev/null
 +++ b/packages/coding-agent/test/builtin-slash-commands.test.ts
 @@ -0,0 +1,75 @@
@@ -716,13 +650,13 @@ index 0000000..6f411ef
 +	function createAccountHarness() {
 +		const showAccountManager = vi.fn(async () => {});
 +		const showStatus = vi.fn();
-+		const setText = vi.fn();
++		const clearDraft = vi.fn();
 +		const ctx = {
-+			editor: { setText } as unknown as InteractiveModeContext["editor"],
++			composer: { clearDraft } as unknown as InteractiveModeContext["composer"],
 +			showAccountManager,
 +			showStatus,
 +		} as unknown as InteractiveModeContext;
-+		return { runtime: { ctx }, showAccountManager, showStatus, setText };
++		return { runtime: { ctx }, showAccountManager, showStatus, clearDraft };
 +	}
 +
 +	test("opens the account manager pane", async () => {
@@ -731,7 +665,7 @@ index 0000000..6f411ef
 +		expect(await executeBuiltinSlashCommand("/account", harness.runtime)).toBe(true);
 +
 +		expect(harness.showAccountManager).toHaveBeenCalledTimes(1);
-+		expect(harness.setText).toHaveBeenCalledWith("");
++		expect(harness.clearDraft).toHaveBeenCalledWith({ recall: false });
 +	});
 +
 +	// One runtime row: every nonempty arg hits the same rejection branch. What
@@ -747,7 +681,7 @@ index 0000000..6f411ef
 +		expect(harness.showStatus).toHaveBeenCalledWith(
 +			"/account takes no arguments — change the default and priority order in the pane.",
 +		);
-+		expect(harness.setText).toHaveBeenCalledWith("");
++		expect(harness.clearDraft).toHaveBeenCalledWith({ recall: false });
 +	});
 +
 +	test("publishes no account subcommands to autocomplete or help", () => {
@@ -779,7 +713,7 @@ index 0000000..6f411ef
 +	});
 +});
 diff --git a/packages/coding-agent/test/cli/update-cli.test.ts b/packages/coding-agent/test/cli/update-cli.test.ts
-index 8985a0b..4ad8368 100644
+index b684c63..0674e71 100644
 --- a/packages/coding-agent/test/cli/update-cli.test.ts
 +++ b/packages/coding-agent/test/cli/update-cli.test.ts
 @@ -5,6 +5,7 @@ import * as path from "node:path";
@@ -790,7 +724,7 @@ index 8985a0b..4ad8368 100644
  import { getLatestRelease, runUpdateCommand } from "../../src/cli/update-cli";
  import { cfgUpdateChannel } from "../../src/modes/settings";
  import { AgentStorage } from "../../src/session/agent-storage";
-@@ -31,6 +32,11 @@ describe("runUpdateCommand version source", () => {
+@@ -52,6 +53,11 @@ describe("runUpdateCommand version source", () => {
  		setAgentDir(path.join(scratch, "agent"));
  	});
  
@@ -803,26 +737,19 @@ index 8985a0b..4ad8368 100644
  		AgentStorage.close();
  		restoreSettingsTestState(settingsState);
 diff --git a/packages/coding-agent/test/event-controller-error-banner.test.ts b/packages/coding-agent/test/event-controller-error-banner.test.ts
-index 8d95ae0..1469a38 100644
+index e26c874..60e190c 100644
 --- a/packages/coding-agent/test/event-controller-error-banner.test.ts
 +++ b/packages/coding-agent/test/event-controller-error-banner.test.ts
-@@ -157,6 +157,44 @@ describe("EventController error banner", () => {
- 		expect(setErrorPinned).toHaveBeenCalledWith(true);
+@@ -124,6 +124,31 @@ describe("EventController error banner", () => {
+ 		);
  	});
  
 +	it("surfaces an agent-end-only provider error", async () => {
 +		const errorMessage = "No eligible credential is available for this request";
-+		const message = makeAssistantMessage({
-+			content: [{ type: "text", text: "" }],
-+			stopReason: "error",
-+			errorMessage,
-+		});
++		const message = errorReply(errorMessage, { content: [{ type: "text", text: "" }] });
 +		const { controller, showError, showPinnedError } = createFixture();
 +
-+		await controller.handleEvent({ type: "agent_end", messages: [message] } as Extract<
-+			AgentSessionEvent,
-+			{ type: "agent_end" }
-+		>);
++		await emit(controller, "agent_end", { messages: [message] });
 +
 +		expect(showError).toHaveBeenCalledTimes(1);
 +		expect(showError).toHaveBeenCalledWith(errorMessage);
@@ -831,17 +758,11 @@ index 8d95ae0..1469a38 100644
 +
 +	it("does not duplicate an agent-end error already pinned by message-end", async () => {
 +		const errorMessage = "Output blocked by content filtering policy";
-+		const message = makeAssistantMessage({ stopReason: "error", errorMessage });
++		const message = errorReply(errorMessage);
 +		const { controller, showError, showPinnedError } = createFixture(message);
 +
-+		await controller.handleEvent({ type: "message_end", message } as Extract<
-+			AgentSessionEvent,
-+			{ type: "message_end" }
-+		>);
-+		await controller.handleEvent({ type: "agent_end", messages: [message] } as Extract<
-+			AgentSessionEvent,
-+			{ type: "agent_end" }
-+		>);
++		await emit(controller, "message_end", { message });
++		await emit(controller, "agent_end", { messages: [message] });
 +
 +		expect(showPinnedError).toHaveBeenCalledTimes(1);
 +		expect(showPinnedError).toHaveBeenCalledWith(errorMessage);
@@ -849,25 +770,25 @@ index 8d95ae0..1469a38 100644
 +	});
 +
  	it("suppresses a recoverable empty-output error while session continuation starts", async () => {
- 		const message = makeAssistantMessage({
- 			content: [{ type: "thinking", thinking: "Reasoning finished without final output." }],
+ 		const { controller, showPinnedError, setErrorPinned } = await endedOn(emptyOutputError());
+ 
 diff --git a/packages/coding-agent/test/model-discovery.test.ts b/packages/coding-agent/test/model-discovery.test.ts
-index 8273f0d..03e69f5 100644
+index f6d2dbc..0673ed7 100644
 --- a/packages/coding-agent/test/model-discovery.test.ts
 +++ b/packages/coding-agent/test/model-discovery.test.ts
-@@ -4,8 +4,10 @@ import * as compatAuth from "@oh-my-pi/pi-catalog/compat/auth";
+@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test, vi } from
  import * as fs from "node:fs";
  import * as os from "node:os";
  import * as path from "node:path";
--import type { FetchImpl, Model } from "@oh-my-pi/pi-ai";
-+import { completeSimple, type FetchImpl, generateImage, type Model } from "@oh-my-pi/pi-ai";
+-import type { Api, FetchImpl, Model } from "@oh-my-pi/pi-ai";
++import { type Api, completeSimple, type FetchImpl, generateImage, type Model } from "@oh-my-pi/pi-ai";
  import { createNativeJudge } from "@oh-my-pi/pi-ai/judgment";
 +import { synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
 +import { transcribeAudio } from "@oh-my-pi/pi-ai/transcription";
  import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
- import { resolveOpenAIRequestSetup } from "@oh-my-pi/pi-ai/providers/openai-shared";
  import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-@@ -33,9 +35,10 @@ import {
+ import { resolveOpenAIRequestSetup } from "@oh-my-pi/pi-ai/providers/openai-shared";
+@@ -35,9 +37,10 @@ import {
  	discoveryProbeTimeoutMs,
  } from "@oh-my-pi/pi-coding-agent/config/model-discovery";
  import { kNoAuth, ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
@@ -876,11 +797,11 @@ index 8273f0d..03e69f5 100644
  import { ProviderDiscoverySchema } from "@oh-my-pi/pi-coding-agent/config/models-config-schema";
 -import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
 +import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+ import { resolveDialect } from "@oh-my-pi/pi-coding-agent/sdk";
  import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
- import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
- 
-@@ -3584,6 +3587,125 @@ describe("ModelRegistry runtime discovery", () => {
- 		expect(rosterFor("image")).toEqual(["image-generator"]);
+ import { logger, removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+@@ -2496,6 +2499,125 @@ describe("ModelRegistry runtime discovery", () => {
+ 		expect(rosterFor(registry, "image")).toEqual(["image-generator"]);
  	});
  
 +	test("openai-models-list discovery reads Envoy AI Gateway row metadata", async () => {
@@ -1003,10 +924,10 @@ index 8273f0d..03e69f5 100644
 +	});
 +
  	test("openai-models-list routes gateway speech and transcription rows by their declared modalities", async () => {
- 		writeRawModelsJson({
- 			"gateway-test": {
-@@ -4331,6 +4453,192 @@ describe("ModelRegistry runtime discovery", () => {
- 		expect(model?.thinking?.efforts).toEqual([Effort.Low, Effort.High]);
+ 		const textToAudio = { input_modalities: ["text"], output_modalities: ["audio"], modality: "text->audio" };
+ 		const registry = await discoverGateway("openai-models-list", [
+@@ -2764,6 +2886,198 @@ describe("ModelRegistry runtime discovery", () => {
+ 		expectFields(registry.find("gw", row.id), expected);
  	});
  
 +	for (const discovery of ["openai-models-list", "proxy"] as const) {
@@ -1097,11 +1018,17 @@ index 8273f0d..03e69f5 100644
 +				const reply = await completeSimple(
 +					opus,
 +					{ messages: [{ role: "user", content: "2+2?", timestamp: 0 }] },
-+					{ apiKey: "gateway-test-key", reasoning: Effort.Max },
++					{
++						apiKey: "gateway-test-key",
++						reasoning: Effort.Max,
++						thinkingCapabilityDbPath: path.join(tempDir, "models.db"),
++					},
 +				);
 +				expect(reply.stopReason).toBe("stop");
 +				// The tier the user picked reaches the gateway; the endpoint declared it takes it.
-+				expect(chatBodies.map(body => body.reasoning_effort)).toEqual(["max"]);
++				// Filter out dialect-learning probe calls made on first contact with an unknown host.
++				const userTurns = chatBodies.filter(body => JSON.stringify(body.messages).includes("2+2?"));
++				expect(userTurns.map(body => body.reasoning_effort)).toEqual(["max"]);
 +			} finally {
 +				gateway.stop(true);
 +			}
@@ -1196,406 +1123,55 @@ index 8273f0d..03e69f5 100644
 +	});
 +
  	test("litellm discovery maps rich model metadata and keeps runtime /v1 baseUrl", async () => {
- 		const fetchMock: FetchImpl = async input => {
- 			const url = String(input);
+ 		const models = await discoverLiteLLMModels(
+ 			{ provider: "litellm-test", baseUrl: GW, api: "openai-completions", discovery: { type: "litellm" } },
 diff --git a/packages/coding-agent/test/modes/controllers/event-controller-superseded-agent-end.test.ts b/packages/coding-agent/test/modes/controllers/event-controller-superseded-agent-end.test.ts
-index f4f0f53..3a8ec6a 100644
+index 220c38f..c8a9366 100644
 --- a/packages/coding-agent/test/modes/controllers/event-controller-superseded-agent-end.test.ts
 +++ b/packages/coding-agent/test/modes/controllers/event-controller-superseded-agent-end.test.ts
-@@ -61,6 +61,29 @@ const DONE_END = {
- 		},
- 	],
- } as unknown as AgentSessionEvent;
-+const ERROR_END = {
-+	type: "agent_end",
-+	messages: [
-+		{
-+			role: "assistant",
-+			content: [{ type: "text", text: "" }],
-+			api: "anthropic-messages",
-+			provider: "anthropic",
-+			model: "claude-sonnet-4-5",
-+			stopReason: "error",
-+			errorMessage: "No eligible credential is available for this request",
-+			usage: {
-+				input: 0,
-+				output: 0,
-+				cacheRead: 0,
-+				cacheWrite: 0,
-+				totalTokens: 0,
-+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-+			},
-+			timestamp: Date.now(),
-+		},
-+	],
-+} as unknown as AgentSessionEvent;
+@@ -36,6 +36,13 @@ function createContext(options: { viewSessionIsMain?: boolean } = {}) {
+ }
+ 
+ const DONE_END = agentEnd([assistantMessage([{ type: "text", text: "result" }])]);
++const ERROR_END = agentEnd([
++	{
++		...assistantMessage([{ type: "text", text: "" }]),
++		stopReason: "error",
++		errorMessage: "No eligible credential is available for this request",
++	},
++]);
  
  describe("EventController agent_end teardown", () => {
- 	beforeAll(async () => {
-@@ -92,6 +115,23 @@ describe("EventController agent_end teardown", () => {
- 		expect(ctx.loadingAnimation).toBeUndefined();
+ 	it("takes the working row down on the live turn's own final agent_end", async () => {
+@@ -47,6 +54,22 @@ describe("EventController agent_end teardown", () => {
+ 		expect(ctx.working).toBeUndefined();
  	});
  
 +	it("raises an unpresented error only for an end with no live successor run", async () => {
-+		const { ctx, streamState } = createContext({ viewSessionIsMain: true });
-+		const controller = new EventController(ctx);
++		const { ctx, state, controller } = createContext({ viewSessionIsMain: true });
 +
 +		// Stale end: the next run opened before the ended run's agent_end was dispatched.
-+		streamState.mainRunActive = true;
++		state.mainRunActive = true;
 +		await controller.handleEvent(AGENT_START);
 +		await controller.handleEvent(ERROR_END);
 +		expect(ctx.showError).not.toHaveBeenCalled();
 +
 +		// The live run's own terminal end surfaces the error the transcript never showed.
 +		await controller.handleEvent(AGENT_START);
-+		streamState.mainRunActive = false;
++		state.mainRunActive = false;
 +		await controller.handleEvent(ERROR_END);
 +		expect(ctx.showError).toHaveBeenCalledWith("No eligible credential is available for this request");
 +	});
 +
- 	it("releases the worker's loader when a focused worker ends while the main session's run goes on", async () => {
- 		const { ctx, streamState, loader } = createContext();
- 		const controller = new EventController(ctx);
-diff --git a/packages/tui/src/status-line/component.ts b/packages/tui/src/status-line/component.ts
-index 21b3f7b..4d5ec29 100644
---- a/packages/tui/src/status-line/component.ts
-+++ b/packages/tui/src/status-line/component.ts
-@@ -2742,6 +2742,7 @@ export class StatusLineComponent<TSession extends StatusLineSession = StatusLine
- 			previewTitle,
- 			isPinned: this.isSessionPinned(this.session.sessionManager?.getSessionId?.()),
- 			activeRepo: activeRepoCache.activeRepo,
-+			account: segmentOptions?.model?.showAccount ? (this.host.resolveAccountStatus?.(this.session) ?? null) : null,
- 			width,
- 			options: segmentOptions ?? {},
- 			compactThinkingLevel: this.#resolveSettings().compactThinkingLevel ?? false,
-@@ -2812,6 +2813,13 @@ export class StatusLineComponent<TSession extends StatusLineSession = StatusLine
- 			};
- 		}
- 
-+		// The account chip is a custom-preset knob, like `leftSegments` /
-+		// `rightSegments` above: built-in presets keep their fixed model segment
-+		// even when the option is present in user settings.
-+		if (!useCustomSegments && mergedSegmentOptions.model?.showAccount) {
-+			mergedSegmentOptions.model.showAccount = false;
-+		}
-+
- 		const leftSegments = useCustomSegments
- 			? (this.#settings.leftSegments ?? presetDef.leftSegments)
- 			: presetDef.leftSegments;
-diff --git a/packages/tui/src/status-line/host.ts b/packages/tui/src/status-line/host.ts
-index dd46769..bacb063 100644
---- a/packages/tui/src/status-line/host.ts
-+++ b/packages/tui/src/status-line/host.ts
-@@ -3,7 +3,7 @@ import type { Tool, UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
- import type { Model } from "@oh-my-pi/pi-catalog/types";
- import type { JobWidgetEntry } from "../tools/job-widget";
- import type { CompactionBoundaries } from "./context-usage";
--import type { StatusLineSettings, StatusResetExpiry } from "./types";
-+import type { ActiveAccountStatus, StatusLineSettings, StatusResetExpiry } from "./types";
- 
- export interface StatusAccountIdentity {
- 	accountId?: string;
-@@ -177,6 +177,14 @@ export interface StatusLineHost<TSession extends StatusLineSession = StatusLineS
- 	getSessionSettingsRevision(session: TSession): number;
- 	goalStatusInFooter(session: TSession): boolean;
- 	activeAccount(session: TSession, provider: string): StatusAccountIdentity | undefined;
-+	/**
-+	 * Credential actually serving this session on the active model's provider,
-+	 * plus whether it is not the configured `providers.defaultAccount`, and the
-+	 * accounts live advisors are stuck to. Resolved by the host: it reads the
-+	 * credential store, which renderers never touch. Omitted by hosts that do
-+	 * not surface the account chip.
-+	 */
-+	resolveAccountStatus?(session: TSession): ActiveAccountStatus | null;
- 	canFetchUsageReports(session: TSession): boolean;
- 	fetchUsageReports(session: TSession, signal: AbortSignal): Promise<unknown>;
- 	resolveActiveRepo(cwd: string): ActiveRepoContext | null;
-diff --git a/packages/tui/src/status-line/segments.ts b/packages/tui/src/status-line/segments.ts
-index 4c8140f..dba9c1d 100644
---- a/packages/tui/src/status-line/segments.ts
-+++ b/packages/tui/src/status-line/segments.ts
-@@ -38,6 +38,12 @@ export type { SegmentContext } from "./types";
- // Helpers
- // ═══════════════════════════════════════════════════════════════════════════
- 
-+/**
-+ * Max advisor account chips rendered in the model cell before the remainder
-+ * collapses into a `+N` counter. Each chip costs two icons plus a truncated
-+ * label, so an unbounded roster would eat the whole bar.
-+ */
-+const ADVISOR_ACCOUNT_CHIP_CAP = 2;
- function withIcon(icon: string, text: string): string {
- 	return icon ? `${icon} ${text}` : text;
- }
-@@ -356,6 +362,48 @@ function modelAdvisorBadge(ctx: SegmentContext): { icon: string; color: ThemeCol
- 	return icon ? { icon, color } : undefined;
- }
- 
-+/** One account chip in the model cell, already iconified. */
-+interface ModelAccountChip {
-+	text: string;
-+	color: ThemeColor;
-+}
-+
-+/**
-+ * Account chips (`segmentOptions.model.showAccount`, custom preset only):
-+ * which credential is serving this session, and — via a distinct glyph plus
-+ * warning color — whether it is NOT the configured `providers.defaultAccount`
-+ * (usage-limit fallover, changed default). They sit between the model name and
-+ * the advisor badge so the model cell reads model → account → advisor.
-+ *
-+ * One advisor-marked chip follows per distinct advisor account (the resolver
-+ * collapses advisors that share one account, and keeps chips even when they
-+ * match the primary — that match is the confirmation the chip exists for).
-+ * Two is the cap: a wide advisor roster would otherwise push every right-hand
-+ * segment off the bar, so the rest collapse into a `+N` counter.
-+ */
-+function modelAccountChips(ctx: SegmentContext): ModelAccountChip[] {
-+	const account = ctx.options.model?.showAccount ? ctx.account : null;
-+	if (!account) return [];
-+	const accountIcon = account.fellBack ? theme.icon.accountFallover : theme.icon.account;
-+	const accountLabel = truncateToWidth(sanitizeStatusText(account.label), TRUNCATE_LENGTHS.SHORT);
-+	const chips: ModelAccountChip[] = [
-+		{ text: withIcon(accountIcon, accountLabel), color: account.fellBack ? "warning" : "muted" },
-+	];
-+	const advisors = account.advisors ?? [];
-+	for (const advisor of advisors.slice(0, ADVISOR_ACCOUNT_CHIP_CAP)) {
-+		const advisorIcon = advisor.fellBack ? theme.icon.accountFallover : theme.icon.account;
-+		const advisorLabel = truncateToWidth(sanitizeStatusText(advisor.label), TRUNCATE_LENGTHS.SHORT);
-+		chips.push({
-+			text: `${theme.icon.advisor}${withIcon(advisorIcon, advisorLabel)}`,
-+			color: advisor.fellBack ? "warning" : "muted",
-+		});
-+	}
-+	if (advisors.length > ADVISOR_ACCOUNT_CHIP_CAP) {
-+		chips.push({ text: `+${advisors.length - ADVISOR_ACCOUNT_CHIP_CAP}`, color: "muted" });
-+	}
-+	return chips;
-+}
-+
- const modelSegment: StatusLineSegment = {
- 	id: "model",
- 	render(ctx) {
-@@ -383,6 +431,7 @@ const modelSegment: StatusLineSegment = {
- 		// `statusLineModel` is aliased to `accent` in many themes, so the badge
- 		// uses status colors to stay visibly distinct from the model name color.
- 		let content = accentFg(ctx, "statusLineModel", withIcon(modelIcon, modelName));
-+		for (const chip of modelAccountChips(ctx)) content += theme.fg(chip.color, ` ${chip.text}`);
- 		// Per-advisor detail lives in `/advisor status`.
- 		const advisor = modelAdvisorBadge(ctx);
- 		if (advisor) content += theme.fg(advisor.color, ` ${advisor.icon}`);
-@@ -401,6 +450,7 @@ const modelSegment: StatusLineSegment = {
- 		// quiet separator; the terminal draws the model icon.
- 		const token = accentToken(ctx, "statusLineModel");
- 		const spans: TspSpan[] = [span(modelDisplayName(ctx), token)];
-+		for (const chip of modelAccountChips(ctx)) spans.push(span(` ${chip.text}`, chip.color));
- 		const advisor = modelAdvisorBadge(ctx);
- 		if (advisor) spans.push(span(` ${advisor.icon}`, advisor.color));
- 		if (ctx.session.isFastModeActive() && theme.icon.fast) spans.push(span(` ${theme.icon.fast}`, token));
-diff --git a/packages/tui/src/status-line/types.ts b/packages/tui/src/status-line/types.ts
-index 78fa095..6708e18 100644
---- a/packages/tui/src/status-line/types.ts
-+++ b/packages/tui/src/status-line/types.ts
-@@ -37,7 +37,7 @@ export interface CollabStatus {
- 
- export interface StatusLineSegmentOptions {
- 	pi?: { showProfile?: boolean };
--	model?: { showThinkingLevel?: boolean };
-+	model?: { showThinkingLevel?: boolean; showAccount?: boolean };
- 	path?: { abbreviate?: boolean; maxLength?: number; stripWorkPrefix?: boolean };
- 	git?: { showBranch?: boolean; showStaged?: boolean; showUnstaged?: boolean; showUntracked?: boolean };
- 	time?: { format?: "12h" | "24h"; showSeconds?: boolean };
-@@ -72,6 +72,24 @@ export type EffectiveStatusLineSettings = Required<
- // Segment Rendering
- // ═══════════════════════════════════════════════════════════════════════════
- 
-+/** Account chip payload for the model segment (`segmentOptions.model.showAccount`). */
-+export interface ActiveAccountStatus {
-+	/** Display label of the serving credential: email, else account/project id, org-suffixed when distinct. */
-+	label: string;
-+	/**
-+	 * True when `providers.defaultAccount` pins a different credential than the
-+	 * one serving this session — a usage-limit fallover off the default, or a
-+	 * default changed after the session pinned its sibling.
-+	 */
-+	fellBack: boolean;
-+	/**
-+	 * Advisor bindings whose serving account differs from the primary's;
-+	 * empty/absent when every advisor is served by the same credential as the
-+	 * primary model (the common case, which must not add chip noise).
-+	 */
-+	advisors?: readonly { slug: string; label: string; fellBack: boolean }[];
-+}
-+
- export type RGB = readonly [number, number, number];
- 
- export interface SegmentContext {
-@@ -215,6 +233,13 @@ export interface SegmentContext {
- 			expiring?: StatusResetExpiry;
- 		};
- 	} | null;
-+	/**
-+	 * Credential actually serving this session for the active model's provider,
-+	 * resolved only when the model segment's `showAccount` option is on.
-+	 * Absent/null when the provider authenticates with an API key (no OAuth
-+	 * identity to attribute) or the option is off.
-+	 */
-+	account?: ActiveAccountStatus | null;
- 	/** What the next request finds in the prompt cache; read only when the `cache` segment is configured. */
- 	promptCache?: PromptCacheStatus;
- }
-diff --git a/packages/tui/src/theme/symbols.ts b/packages/tui/src/theme/symbols.ts
-index c38675f..9a039f8 100644
---- a/packages/tui/src/theme/symbols.ts
-+++ b/packages/tui/src/theme/symbols.ts
-@@ -102,6 +102,8 @@ export type SymbolKey =
- 	| "icon.subscription"
- 	| "icon.advisor"
- 	| "icon.advisorClosed"
-+	| "icon.account"
-+	| "icon.accountFallover"
- 	| "icon.time"
- 	| "icon.omp"
- 	| "icon.ghost"
-@@ -495,6 +497,8 @@ const UNICODE_SYMBOLS: SymbolMap = {
- 	"icon.subscription": "(sub)",
- 	"icon.advisor": "👁",
- 	"icon.advisorClosed": "🙈",
-+	"icon.account": "📧",
-+	"icon.accountFallover": "🔀",
- 	"icon.time": "⏱",
- 	"icon.omp": "π",
- 	"icon.ghost": "👻",
-@@ -884,6 +888,10 @@ const NERD_SYMBOLS: SymbolMap = {
- 	"icon.advisor": "\uea70",
- 	// pick:  (nf-oct-eye_closed)
- 	"icon.advisorClosed": "\ueae7",
-+	// pick: U+F0E0 (nf-fa-envelope) | alt: U+F007 (nf-fa-user)
-+	"icon.account": "\uf0e0",
-+	// pick: U+F0EC (nf-fa-exchange) | alt: U+F074 (nf-fa-random)
-+	"icon.accountFallover": "\uf0ec",
- 	// pick:  | alt: ◷ ◴
- 	"icon.time": "\uf017",
- 	// pick: 󰵗 (nf-md-pi) | alt:  π ∏ ∑
-@@ -1304,6 +1312,8 @@ const ASCII_SYMBOLS: SymbolMap = {
- 	"icon.subscription": "(sub)",
- 	"icon.advisor": "(adv)",
- 	"icon.advisorClosed": "(adv)",
-+	"icon.account": "(acct)",
-+	"icon.accountFallover": "(alt)",
- 	"icon.time": "t:",
- 	"icon.omp": "pi",
- 	"icon.ghost": "@",
-diff --git a/packages/tui/src/theme/theme-class.ts b/packages/tui/src/theme/theme-class.ts
-index 7c17857..28f1408 100644
---- a/packages/tui/src/theme/theme-class.ts
-+++ b/packages/tui/src/theme/theme-class.ts
-@@ -693,6 +693,8 @@ export class Theme {
- 			subscription: this.#symbols["icon.subscription"],
- 			advisor: this.#symbols["icon.advisor"],
- 			advisorClosed: this.#symbols["icon.advisorClosed"],
-+			account: this.#symbols["icon.account"],
-+			accountFallover: this.#symbols["icon.accountFallover"],
- 			time: this.#symbols["icon.time"],
- 			omp: this.#symbols["icon.omp"],
- 			ghost: this.#symbols["icon.ghost"],
-diff --git a/packages/tui/test/status-line-model.test.ts b/packages/tui/test/status-line-model.test.ts
-index 067ade3..0d53066 100644
---- a/packages/tui/test/status-line-model.test.ts
-+++ b/packages/tui/test/status-line-model.test.ts
-@@ -173,3 +173,86 @@ describe("status line model segment compact thinking level", () => {
- 		expect(Bun.stripANSI(rendered.content)).not.toContain(theme.sep.dot);
- 	});
- });
-+
-+describe("status line model segment account chip", () => {
-+	function createAccountContext(
-+		account: NonNullable<SegmentContext["account"]>,
-+		showAccount: boolean,
-+	): SegmentContext {
-+		const ctx = createModelContext(false);
-+		ctx.options = { model: { showAccount } };
-+		ctx.account = account;
-+		return ctx;
-+	}
-+
-+	it("renders no account text when showAccount is absent", () => {
-+		const ctx = createModelContext(false);
-+		ctx.account = { label: "dev@example.com", fellBack: false };
-+		const rendered = renderSegment("model", ctx).content;
-+		expect(rendered).toContain("Test Model");
-+		expect(rendered).not.toContain("dev@example.com");
-+	});
-+
-+	it("renders the serving account muted, and warning-colored when off the default", () => {
-+		const matching = renderSegment(
-+			"model",
-+			createAccountContext({ label: "dev@example.com", fellBack: false }, true),
-+		).content;
-+		expect(matching).toContain(theme.fg("muted", ` ${theme.icon.account} dev@example.com`));
-+
-+		const fellBack = renderSegment(
-+			"model",
-+			createAccountContext({ label: "backup@example.com (Acme)", fellBack: true }, true),
-+		).content;
-+		expect(fellBack).toContain(theme.fg("warning", ` ${theme.icon.accountFallover} backup@example.com (Acme)`));
-+	});
-+
-+	it("adds an advisor-marked chip for an advisor served by another account", () => {
-+		const rendered = renderSegment(
-+			"model",
-+			createAccountContext(
-+				{
-+					label: "dev@example.com",
-+					fellBack: false,
-+					advisors: [{ slug: "default", label: "advisor@example.com", fellBack: true }],
-+				},
-+				true,
-+			),
-+		).content;
-+		expect(rendered).toContain(theme.fg("muted", ` ${theme.icon.account} dev@example.com`));
-+		expect(rendered).toContain(
-+			theme.fg("warning", ` ${theme.icon.advisor}${theme.icon.accountFallover} advisor@example.com`),
-+		);
-+	});
-+
-+	it("renders only the primary chip when no advisor account differs", () => {
-+		const rendered = renderSegment(
-+			"model",
-+			createAccountContext({ label: "dev@example.com", fellBack: false, advisors: [] }, true),
-+		).content;
-+		expect(rendered).toContain(theme.fg("muted", ` ${theme.icon.account} dev@example.com`));
-+		expect(rendered).not.toContain(theme.icon.advisor);
-+	});
-+
-+	it("caps advisor chips at two and counts the remainder", () => {
-+		const rendered = renderSegment(
-+			"model",
-+			createAccountContext(
-+				{
-+					label: "dev@example.com",
-+					fellBack: false,
-+					advisors: [
-+						{ slug: "a", label: "one@example.com", fellBack: false },
-+						{ slug: "b", label: "two@example.com", fellBack: false },
-+						{ slug: "c", label: "three@example.com", fellBack: false },
-+					],
-+				},
-+				true,
-+			),
-+		).content;
-+		expect(rendered).toContain("one@example.com");
-+		expect(rendered).toContain("two@example.com");
-+		expect(rendered).not.toContain("three@example.com");
-+		expect(rendered).toContain(theme.fg("muted", " +1"));
-+	});
-+});
+ 	it("releases the worker's working row when a focused worker ends while the main session's run goes on", async () => {
+ 		const { ctx, state, controller } = createContext();
+ 		state.viewIsStreaming = true;
 diff --git a/packages/utils/src/postmortem.ts b/packages/utils/src/postmortem.ts
-index 2c7e836..1eaab7a 100644
+index ba77ca1..8f0ba4c 100644
 --- a/packages/utils/src/postmortem.ts
 +++ b/packages/utils/src/postmortem.ts
-@@ -744,6 +744,17 @@ export async function fatal(error: unknown): Promise<never> {
- 	return exitAfterFatal(report, "Fatal error", err, Reason.UNHANDLED_REJECTION);
+@@ -777,6 +777,17 @@ export async function fatal(error: unknown): Promise<never> {
+ 	return exitAfterFatal("Fatal Error", "Fatal error", err, Reason.UNHANDLED_REJECTION, report);
  }
  
 +async function sigtermCleanup(): Promise<void> {
@@ -1612,9 +1188,9 @@ index 2c7e836..1eaab7a 100644
  // Exit-time cleanup is safe in any host: it neither delays nor triggers an exit. Signal and fatal
  // handlers change the process lifecycle, so only {@link installProcessHandlers} adds them.
  process.on("exit", () => {
-@@ -853,11 +864,7 @@ export function installProcessHandlers(): void {
- 				Reason.UNHANDLED_REJECTION,
- 			);
+@@ -884,11 +895,7 @@ export function installProcessHandlers(): void {
+ 			if (interceptRejection(reason)) return;
+ 			await exitAfterFatal("Unhandled Rejection", "Unhandled rejection", err, Reason.UNHANDLED_REJECTION);
  		})
 -		.on("SIGTERM", async () => {
 -			// A stopped session otherwise leaves its last frame above the shell prompt,

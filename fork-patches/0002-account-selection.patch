@@ -1,8 +1,17 @@
 diff --git a/packages/ai/src/auth-broker/discover.ts b/packages/ai/src/auth-broker/discover.ts
-index 58e3572..8270b57 100644
+index fa3df6b..24d7be8 100644
 --- a/packages/ai/src/auth-broker/discover.ts
 +++ b/packages/ai/src/auth-broker/discover.ts
-@@ -53,6 +53,10 @@ export interface DiscoverAuthStorageOptions {
+@@ -49,6 +49,8 @@ export interface PersistedAuthSettings {
+ 	accountPolicies?: unknown;
+ 	usageReservePct?: unknown;
+ 	encrypt?: boolean;
++	defaultAccounts?: Record<string, string>;
++	accountPriorities?: Record<string, string[]>;
+ }
+ 
+ interface AuthSettingsSource {
+@@ -68,6 +70,10 @@ export interface DiscoverAuthStorageOptions extends ResolveAuthBrokerConfigOptio
  	accountPool?: AuthBrokerAccountPool;
  	accountPolicies?: AuthAccountPolicies;
  	authStorageOptions?: Omit<AuthStorageOptions, "accountPolicies" | "configValueResolver" | "sourceLabel">;
@@ -13,16 +22,16 @@ index 58e3572..8270b57 100644
  	/**
  	 * Without a usable snapshot cache, retry a broker that is restarting or
  	 * briefly unreachable for up to 30 s (default `true`). A host with a user
-@@ -109,6 +113,8 @@ interface ConfigSnapshot {
- 	token?: string;
- 	accountPolicies?: unknown;
- 	usageReservePct?: unknown;
-+	defaultAccounts?: Record<string, string>;
-+	accountPriorities?: Record<string, string[]>;
+@@ -157,6 +163,8 @@ export function readPersistedAuthSettings(record: Readonly<Record<string, unknow
+ 		accountPolicies: readDottedValue(record, "auth.accountPolicies"),
+ 		usageReservePct: readDottedValue(record, "retry.usageReservePct"),
+ 		encrypt: typeof encrypt === "boolean" ? encrypt : undefined,
++		defaultAccounts: readDottedRecord(record, "providers.defaultAccount"),
++		accountPriorities: readDottedListRecord(record, "providers.accountPriority"),
+ 	};
  }
  
- /**
-@@ -230,6 +236,66 @@ function parseUsageReservePct(value: unknown): number {
+@@ -257,6 +265,69 @@ function parseUsageReservePct(value: unknown): number {
  	return reservePct;
  }
  
@@ -32,7 +41,10 @@ index 58e3572..8270b57 100644
 + * (`"providers.defaultAccount": { … }`). Nested wins. Keeps only entries whose
 + * value is a non-empty string.
 + */
-+function readDottedRecord(record: Record<string, unknown>, dottedKey: string): Record<string, string> | undefined {
++function readDottedRecord(
++	record: Readonly<Record<string, unknown>>,
++	dottedKey: string,
++): Record<string, string> | undefined {
 +	let current: unknown = record;
 +	for (const segment of dottedKey.split(".")) {
 +		if (current === null || typeof current !== "object" || Array.isArray(current)) {
@@ -60,7 +72,7 @@ index 58e3572..8270b57 100644
 + * means "pin this account".
 + */
 +function readDottedListRecord(
-+	record: Record<string, unknown>,
++	record: Readonly<Record<string, unknown>>,
 +	dottedKey: string,
 +): Record<string, string[]> | undefined {
 +	let current: unknown = record;
@@ -86,32 +98,22 @@ index 58e3572..8270b57 100644
 +	return Object.keys(result).length > 0 ? result : undefined;
 +}
 +
- async function readConfigYaml(agentDir: string): Promise<ConfigSnapshot> {
+ async function readConfigYaml(agentDir: string): Promise<PersistedAuthSettings> {
  	for (const filename of MAIN_CONFIG_FILENAMES) {
  		const configPath = path.join(agentDir, filename);
-@@ -258,6 +324,8 @@ async function readConfigYaml(agentDir: string): Promise<ConfigSnapshot> {
- 			token: readDottedString(record, "auth.broker.token"),
- 			accountPolicies: readDottedValue(record, "auth.accountPolicies"),
- 			usageReservePct: readDottedValue(record, "retry.usageReservePct"),
-+			defaultAccounts: readDottedRecord(record, "providers.defaultAccount"),
-+			accountPriorities: readDottedListRecord(record, "providers.accountPriority"),
- 		};
- 	}
- 	return {};
-@@ -627,6 +695,12 @@ export async function discoverAuthStorage(options: DiscoverAuthStorageOptions =
- 		accountPolicies: options.accountPolicies,
- 		usageReservePct: options.authStorageOptions?.defaultReservePct,
- 	});
+@@ -692,6 +763,11 @@ export async function discoverAuthStorageWithConfig(
+ 		options.accountPolicies,
+ 		options.authStorageOptions?.defaultReservePct,
+ 	);
 +	// The pin config rides the same main-config read; skip it only when the
 +	// caller supplied both shapes programmatically.
-+	const configSnapshot =
-+		options.defaultAccounts && options.accountPriorities ? undefined : await readConfigYaml(agentDir);
-+	const defaultAccounts = options.defaultAccounts ?? configSnapshot?.defaultAccounts;
-+	const accountPriorities = options.accountPriorities ?? configSnapshot?.accountPriorities;
- 	const { store, sourceLabel } = await openAuthCredentialStore({
- 		brokerConfig,
++	const pinSettings = options.defaultAccounts && options.accountPriorities ? undefined : await readConfig();
++	const defaultAccounts = options.defaultAccounts ?? pinSettings?.defaultAccounts;
++	const accountPriorities = options.accountPriorities ?? pinSettings?.accountPriorities;
+ 	const { store, sourceLabel } = await openCredentialStore(
+ 		{ ...options, brokerConfig, retryUnreachableBroker: options.retryUnreachableBroker ?? true },
  		agentDir,
-@@ -642,6 +716,8 @@ export async function discoverAuthStorage(options: DiscoverAuthStorageOptions =
+@@ -703,6 +779,8 @@ export async function discoverAuthStorageWithConfig(
  		sourceLabel,
  		accountPolicies,
  		defaultReservePct,
@@ -119,9 +121,9 @@ index 58e3572..8270b57 100644
 +		accountPriorities,
  	});
  	await storage.credentials.reload();
- 	return storage;
+ 	return { storage, brokerConfig };
 diff --git a/packages/ai/src/auth-storage.ts b/packages/ai/src/auth-storage.ts
-index 50aed16..df210b9 100644
+index 43632c0..e9c22c3 100644
 --- a/packages/ai/src/auth-storage.ts
 +++ b/packages/ai/src/auth-storage.ts
 @@ -13,6 +13,10 @@
@@ -143,7 +145,7 @@ index 50aed16..df210b9 100644
  import { AccountPolicies } from "./auth/policy";
  import { CredentialPool } from "./auth/pool";
  import { OAuthRefresher } from "./auth/refresh";
-@@ -40,14 +45,18 @@ import { CredentialSelector } from "./auth/select";
+@@ -41,14 +46,18 @@ import { CredentialSources, SourcedCredentialStore } from "./auth/sources";
  import { SqliteAuthCredentialStore } from "./auth/sqlite-credential-store";
  import type { AuthCredentialStore } from "./auth/store";
  import type {
@@ -162,7 +164,7 @@ index 50aed16..df210b9 100644
  	OAuthApi,
  	ResetsApi,
  	SessionsApi,
-@@ -68,6 +77,7 @@ export {
+@@ -71,6 +80,7 @@ export {
  } from "./auth/sqlite-credential-store";
  export * from "./auth/store";
  export * from "./auth/types";
@@ -170,7 +172,7 @@ index 50aed16..df210b9 100644
  
  /** Store-bound credential modules; rebuilt as a unit by {@link AuthStorage.replaceStore}. */
  interface AuthStorageModules {
-@@ -81,6 +91,8 @@ interface AuthStorageModules {
+@@ -84,6 +94,8 @@ interface AuthStorageModules {
  	limits: RateLimits;
  	resets: ResetCredits;
  	blocks: CredentialBlocks;
@@ -179,7 +181,7 @@ index 50aed16..df210b9 100644
  }
  
  /**
-@@ -114,6 +126,30 @@ export interface AuthStorageBackend {
+@@ -117,6 +129,30 @@ export interface AuthStorageBackend {
  	readonly blocks: BlocksApi;
  	/** See {@link AuthStorage.setAccountPolicies}. */
  	setAccountPolicies(config: AuthAccountPolicyConfig): void;
@@ -210,7 +212,7 @@ index 50aed16..df210b9 100644
  	/** See {@link AuthStorage.replaceStore}. */
  	replaceStore(store: AuthCredentialStore, options?: { sourceLabel?: string }): Promise<void>;
  	/** See {@link AuthStorage.close}. */
-@@ -223,6 +259,96 @@ export class AuthStorage {
+@@ -226,6 +262,96 @@ export class AuthStorage {
  		this.#backend.close();
  	}
  
@@ -307,7 +309,7 @@ index 50aed16..df210b9 100644
  	/**
  	 * Legacy redirect for callers of the pre-namespace flat API (e.g. repo scripts).
  	 * @deprecated Use {@link AuthStorage.keys}`.get`.
-@@ -302,6 +428,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
+@@ -312,6 +438,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
  		const previous = this.#modules;
  		next.pool.adoptSubscribers(previous.pool);
  		next.usage.adoptRegistrations(previous.usage);
@@ -315,21 +317,25 @@ index 50aed16..df210b9 100644
  		this.#modules = next;
  		retire(previous);
  		next.pool.bump("store-replaced");
-@@ -319,6 +446,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
+@@ -332,12 +459,13 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
  			onReset: provider => {
  				selector.resetRoundRobin(provider);
  				affinity.clearProvider(provider);
 +				pins.forgetProvider(provider);
  			},
  		});
- 		const refresher = new OAuthRefresher({
-@@ -330,10 +458,11 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
  		const usageProviders = options.usageProviderResolver ?? defaultUsageProvider;
  		// Key reports by the effective provider (runtime extension override first), so an
  		// override's `cacheVersion` separates its rows from other processes sharing the store.
 -		const usageCache = new UsageCache(store, pool, provider => usage.providerFor(provider));
 +		const usageCache: UsageCache = new UsageCache(store, pool, provider => usage.providerFor(provider));
  		const blocks = new CredentialBlocks({ store, pool, health: blockHealth, usageCache, strategies });
+ 		const refresher = new OAuthRefresher({
+ 			store,
+@@ -346,8 +474,9 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
+ 			override: options.refreshOAuthCredential,
+ 			overrideMints: options.refreshOAuthCredentialMints,
+ 		});
 -		const affinity = new SessionAffinity(store, pool, overrides, this.#restrictions);
 -		const usage = new UsageService({
 +		const pins = new AccountPins(pool, blocks, options.defaultAccounts, options.accountPriorities);
@@ -338,7 +344,7 @@ index 50aed16..df210b9 100644
  			store,
  			pool,
  			overrides,
-@@ -357,10 +486,12 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
+@@ -371,10 +500,12 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
  			store,
  			pool,
  			policies,
@@ -351,15 +357,15 @@ index 50aed16..df210b9 100644
  			strategies,
  		});
  		const limits = new RateLimits({ store, pool, overrides, blocks, affinity, usage, strategies });
-@@ -369,6 +500,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
- 			overrides,
+@@ -384,6 +515,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
  			selector,
+ 			blocks,
  			affinity,
 +			pins,
  			rotate: (provider, sessionId, rotateOptions) => limits.rotate(provider, sessionId, rotateOptions),
- 			sourceLabel,
- 		});
-@@ -396,12 +528,93 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
+ 			learnBillingMode: (provider, resolved) => {
+ 				if (options.copilotBillingProbe !== false) void usage.learnCopilotBillingMode(provider, resolved);
+@@ -414,6 +546,7 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
  			limits,
  			resets: new ResetCredits({ store, pool, oauth, usage, usageCache, blocks }),
  			blocks,
@@ -367,7 +373,8 @@ index 50aed16..df210b9 100644
  		};
  	}
  
- 	close(): void {
+@@ -421,6 +554,86 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
+ 		this.#sources.close();
  		retire(this.#modules);
  	}
 +
@@ -1025,53 +1032,34 @@ index 0000000..1bd43b6
 +	);
 +});
 diff --git a/packages/ai/test/auth-storage-codex-selection.test.ts b/packages/ai/test/auth-storage-codex-selection.test.ts
-index 2d5413c..3968a42 100644
+index 51facf3..904c282 100644
 --- a/packages/ai/test/auth-storage-codex-selection.test.ts
 +++ b/packages/ai/test/auth-storage-codex-selection.test.ts
-@@ -11,7 +11,12 @@ import {
- 	type SnapshotResponse,
- 	startAuthBroker,
+@@ -12,6 +12,7 @@ import {
  } from "@oh-my-pi/pi-ai/auth-broker";
--import { type AuthCredentialStore, AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-+import {
+ import {
+ 	type AuthCredential,
 +	type AuthCredentialSelectionPolicy,
-+	type AuthCredentialStore,
-+	AuthStorage,
-+	SqliteAuthCredentialStore,
-+} from "@oh-my-pi/pi-ai/auth-storage";
- import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
- import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
- import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-@@ -2938,6 +2943,56 @@ describe("AuthStorage codex oauth ranking", () => {
- 		expect(apiKey).toBe("api-acct-paid");
+ 	AuthStorage,
+ 	type AuthStorageOptions,
+ 	SqliteAuthCredentialStore,
+@@ -1461,6 +1462,43 @@ describe("AuthStorage codex oauth ranking", () => {
+ 		expect(await selectedAccount(undefined, modelId)).toBe("acct-paid");
  	});
  
 +	test("explicit failover skips a plan-ineligible OAuth member using full-pool eligibility", async () => {
 +		if (!authStorage || !store) throw new Error("test setup failed");
 +
-+		await authStorage.credentials.set("openai-codex", [
-+			{ type: "oauth", ...createCredential("acct-free", "free@example.com") },
-+			{ type: "oauth", ...createCredential("acct-paid", "paid@example.com") },
-+		]);
++		await authStorage.credentials.set("openai-codex", [oauth("acct-free"), oauth("acct-paid")]);
 +		const [freeRow, paidRow] = store.listAuthCredentials("openai-codex");
 +		if (!freeRow || !paidRow) throw new Error("expected oauth rows");
 +		usageByAccount.set(
 +			"acct-free",
-+			createCodexUsageReport({
-+				accountId: "acct-free",
-+				primary: { usedFraction: 0.01, resetInMs: 30 * 60 * 1000 },
-+				secondary: { usedFraction: 0.01, resetInMs: 6 * 24 * 60 * 60 * 1000 },
-+				metadata: { planType: "free", email: "free@example.com" },
-+			}),
++			codexReport("acct-free", [0.01, 30 * MIN], [0.01, 6 * DAY_MS], { planType: "free" }),
 +		);
 +		usageByAccount.set(
 +			"acct-paid",
-+			createCodexUsageReport({
-+				accountId: "acct-paid",
-+				primary: { usedFraction: 0.8, resetInMs: 30 * 60 * 1000 },
-+				secondary: { usedFraction: 0.8, resetInMs: 6 * 24 * 60 * 60 * 1000 },
-+				metadata: { planType: "plus", email: "paid@example.com" },
-+			}),
++			codexReport("acct-paid", [0.8, 30 * MIN], [0.8, 6 * DAY_MS], { planType: "plus" }),
 +		);
 +		const selected: AuthCredentialSelectionPolicy = {
 +			policyKey: "codex-full-pool-plan",
@@ -1364,38 +1352,44 @@ index 0000000..654e3b6
 +	});
 +});
 diff --git a/packages/ai/test/auth-storage-force-refresh-rotate.test.ts b/packages/ai/test/auth-storage-force-refresh-rotate.test.ts
-index 7ed399c..99d1474 100644
+index 6b570d0..089356c 100644
 --- a/packages/ai/test/auth-storage-force-refresh-rotate.test.ts
 +++ b/packages/ai/test/auth-storage-force-refresh-rotate.test.ts
-@@ -69,7 +69,7 @@ describe("AuthStorage forceRefresh + rotateSessionCredential", () => {
- 		}
+@@ -75,7 +75,9 @@ describe("AuthStorage forceRefresh + rotateSessionCredential", () => {
+ 		await removeWithRetries(tempDir);
  	});
  
--	function registerProvider(onRefresh?: () => void, nextAccess?: () => string): void {
-+	function registerProvider(onRefresh?: (credentials: OAuthCredentials) => void, nextAccess?: () => string): void {
+-	function registerProvider(nextAccess = () => "minted-access"): void {
++	function registerProvider(
++		nextAccess: (credentials: OAuthCredentials) => string | void = () => "minted-access",
++	): void {
  		registerOAuthProvider({
  			id: PROVIDER,
  			name: "Rotate Unit",
-@@ -78,7 +78,7 @@ describe("AuthStorage forceRefresh + rotateSessionCredential", () => {
+@@ -84,7 +86,12 @@ describe("AuthStorage forceRefresh + rotateSessionCredential", () => {
  				return { access: "login", refresh: "login", expires: farExpiry() };
  			},
  			async refreshToken(credentials) {
--				onRefresh?.();
-+				onRefresh?.(credentials);
- 				return {
- 					...credentials,
- 					access: nextAccess?.() ?? "minted-access",
-@@ -115,6 +115,45 @@ describe("AuthStorage forceRefresh + rotateSessionCredential", () => {
- 		expect(after).toBe("minted-access");
+-				return { ...credentials, access: nextAccess(), refresh: "minted-refresh", expires: farExpiry() };
++				return {
++					...credentials,
++					access: nextAccess(credentials) ?? "minted-access",
++					refresh: "minted-refresh",
++					expires: farExpiry(),
++				};
+ 			},
+ 			getApiKey(credentials) {
+ 				return credentials.access;
+@@ -160,6 +167,42 @@ describe("AuthStorage forceRefresh + rotateSessionCredential", () => {
+ 		expect(await auth.oauth.access(PROVIDER, "oauth-identity")).toMatchObject({ credentialId });
  	});
  
 +	test("explicit selection force-refreshes the sticky OAuth member without advancing order", async () => {
-+		if (!authStorage) throw new Error("test setup failed");
 +		const refreshedAccesses: string[] = [];
 +		registerProvider(credentials => {
 +			refreshedAccesses.push(credentials.access);
 +		});
-+		await authStorage.credentials.set(PROVIDER, [
++		await auth.credentials.set(PROVIDER, [
 +			{ type: "oauth", access: "acc-A", refresh: "ref-A", expires: farExpiry() },
 +			{ type: "oauth", access: "acc-B", refresh: "ref-B", expires: farExpiry() },
 +		]);
@@ -1407,21 +1401,19 @@ index 7ed399c..99d1474 100644
 +			strategy: "round-robin" as const,
 +		};
 +
-+		await expect(
-+			authStorage.resolveApiKeySelection(PROVIDER, "selected-refresh", { selection }),
-+		).resolves.toMatchObject({
++		await expect(auth.resolveApiKeySelection(PROVIDER, "selected-refresh", { selection })).resolves.toMatchObject({
 +			ok: true,
 +			credential: { apiKey: "acc-A", credentialId: firstRow.id, credentialType: "oauth" },
 +		});
 +		await expect(
-+			authStorage.resolveApiKeySelection(PROVIDER, "selected-refresh", { forceRefresh: true, selection }),
++			auth.resolveApiKeySelection(PROVIDER, "selected-refresh", { forceRefresh: true, selection }),
 +		).resolves.toMatchObject({
 +			ok: true,
 +			credential: { apiKey: "minted-access", credentialId: firstRow.id, credentialType: "oauth" },
 +		});
 +		expect(refreshedAccesses).toEqual(["acc-A"]);
 +		await expect(
-+			authStorage.resolveApiKeySelection(PROVIDER, "selected-refresh-next", { selection }),
++			auth.resolveApiKeySelection(PROVIDER, "selected-refresh-next", { selection }),
 +		).resolves.toMatchObject({
 +			ok: true,
 +			credential: { apiKey: "acc-B", credentialId: secondRow.id, credentialType: "oauth" },
@@ -1429,8 +1421,8 @@ index 7ed399c..99d1474 100644
 +	});
 +
  	test("cached refresh rebinds a pinned account by id after preceding row removal", async () => {
- 		if (!authStorage || !store) throw new Error("test setup failed");
  		registerProvider();
+ 		await seed(["cached-A", "cached-B", "cached-C"], PROVIDER, access => ({ accountId: access }));
 diff --git a/packages/ai/test/auth-storage-selection-policy.test.ts b/packages/ai/test/auth-storage-selection-policy.test.ts
 new file mode 100644
 index 0000000..673dce9
@@ -2188,17 +2180,19 @@ index 0000000..07c58b5
 +});
 diff --git a/packages/coding-agent/src/modes/components/account-manager-selector.ts b/packages/coding-agent/src/modes/components/account-manager-selector.ts
 new file mode 100644
-index 0000000..76c32f4
+index 0000000..6c8c351
 --- /dev/null
 +++ b/packages/coding-agent/src/modes/components/account-manager-selector.ts
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,296 @@
 +import type { AccountSelectionEvent } from "@oh-my-pi/pi-ai";
-+import { extractPrintableText, matchesKey, Spacer, TruncatedText } from "@oh-my-pi/pi-tui";
-+import type { SessionPinAccount } from "@oh-my-pi/pi-tui/overlays/session-account-selector";
-+import { sanitizeStatusText } from "@oh-my-pi/pi-tui/chrome/shared";
-+import { theme } from "@oh-my-pi/pi-tui/theme";
-+import { matchesSelectCancel, matchesSelectDown, matchesSelectUp } from "@oh-my-pi/pi-tui/keybinding-matchers";
-+import { OverlayPanel, PanelDivider } from "@oh-my-pi/pi-tui/chrome/overlay-box";
++import type { KeyEvent } from "@oh-my-pi/pi-tui";
++import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
++import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
++import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
++import { matchesSelectCancel, selectKeyId } from "../../config/keybindings/matchers";
++import { truncateToWidth } from "../../utils/text-width";
++import { sanitizeStatusText } from "../view-model/chrome/shared";
++import type { SessionPinAccount } from "../view-model/overlays/session-account-selector";
 +
 +/** Accounts shown at once before the list windows around the cursor. */
 +const ACCOUNT_WINDOW = 8;
@@ -2262,7 +2256,8 @@ index 0000000..76c32f4
 + * default, `d` clears it and Shift+↑/↓ (or `[`/`]`) rewrites the priority order;
 + * the pane stays open across mutations so several edits need one invocation.
 + */
-+export class AccountManagerSelectorComponent extends OverlayPanel {
++export class AccountManagerSelectorComponent {
++	readonly title: string;
 +	#options: AccountManagerOptions;
 +	#accounts: readonly SessionPinAccount[];
 +	#accountsByCredentialId = new Map<number, SessionPinAccount>();
@@ -2271,41 +2266,26 @@ index 0000000..76c32f4
 +	#status: AccountManagerActionResult | undefined;
 +
 +	constructor(options: AccountManagerOptions) {
-+		super(`Accounts — ${sanitizeStatusText(options.providerName)}`);
++		this.title = `Accounts — ${sanitizeStatusText(options.providerName)}`;
 +		this.#options = options;
 +		this.#accounts = options.accounts();
 +		const activeIndex = this.#accounts.findIndex(account => account.active);
 +		if (activeIndex >= 0) this.#selectedIndex = activeIndex;
-+		this.#update();
++		this.#syncAccounts();
 +	}
 +
 +	get selectedAccount(): SessionPinAccount | undefined {
 +		return this.#accounts[this.#selectedIndex];
 +	}
 +
-+	#line(text: string): void {
-+		this.addChild(new TruncatedText(text, 0, 0));
-+	}
-+
-+	#accountRow(account: SessionPinAccount, index: number): void {
-+		const selected = index === this.#selectedIndex;
-+		const rank = this.#options.priorityRank(account);
-+		const label = sanitizeStatusText(account.label);
-+		const markers: string[] = [];
-+		if (account.active) markers.push(theme.fg("success", `${theme.status.success} active`));
-+		if (this.#options.isDefault(account)) markers.push(theme.fg("accent", "★ default"));
-+		if (rank !== undefined) markers.push(theme.fg("muted", `priority ${rank}`));
-+		const number = `${account.position + 1}.`;
-+		const head = selected
-+			? `${theme.fg("accent", `${theme.nav.cursor} `)}${theme.fg("accent", `${number} ${label}`)}`
-+			: `  ${number} ${label}`;
-+		this.#line(markers.length > 0 ? `${head}  ${markers.join("  ")}` : head);
-+
-+		const quota = this.#options.quotaFor(account);
-+		if (quota) this.#line(theme.fg("dim", `      ${sanitizeStatusText(quota)}`));
-+		if (account.active) {
-+			this.#line(theme.fg("dim", "      in use by this session"));
++	#syncAccounts(): readonly SessionPinAccount[] {
++		const accounts = this.#options.accounts();
++		this.#accounts = accounts;
++		this.#accountsByCredentialId = new Map(accounts.map(account => [account.credentialId, account]));
++		if (accounts.length > 0) {
++			this.#selectedIndex = Math.max(0, Math.min(this.#selectedIndex, accounts.length - 1));
 +		}
++		return accounts;
 +	}
 +
 +	#eventLabel(credentialId: number | undefined, email?: string, accountId?: string): string {
@@ -2316,46 +2296,18 @@ index 0000000..76c32f4
 +		return fallback ? sanitizeStatusText(fallback) : `#${credentialId}`;
 +	}
 +
-+	#logPane(): void {
-+		const events = this.#options.events();
-+		this.addChild(new PanelDivider());
-+		if (!this.#showLog) {
-+			const count = events.length;
-+			this.#line(
-+				theme.fg(
-+					"muted",
-+					count === 0
-+						? "Session account changes: none — l to expand"
-+						: `Session account changes: ${count} — l to expand`,
-+				),
-+			);
-+			return;
-+		}
-+		this.#line(theme.fg("muted", theme.bold("Session account changes")));
-+		if (events.length === 0) {
-+			this.#line(theme.fg("dim", "  No account changes this session."));
-+			return;
-+		}
-+		// AuthStorage hands back oldest-first; the newest switch is the one the
-+		// user is trying to explain, so it leads.
-+		const newestFirst = [...events].reverse();
-+		const shown = newestFirst.slice(0, EVENT_WINDOW);
-+		for (const { origin, event } of shown) {
-+			const from = this.#eventLabel(event.previousCredentialId);
-+			const to = this.#eventLabel(event.credentialId, event.email, event.accountId);
-+			const head = `  ${formatEventTime(event.atMs)} ${sanitizeStatusText(event.provider)} ${sanitizeStatusText(origin)}  ${from} → ${to}`;
-+			this.#line(`${theme.fg("dim", head)}  ${theme.fg("muted", sanitizeStatusText(event.reason))}`);
-+			if (event.detail) this.#line(theme.fg("dim", `           ${sanitizeStatusText(event.detail)}`));
-+		}
-+		const hidden = newestFirst.length - shown.length;
-+		if (hidden > 0) this.#line(theme.fg("dim", `  +${hidden} older change${hidden === 1 ? "" : "s"}`));
-+	}
-+
-+	#update(): void {
-+		this.clear();
++	/** Render the panel body rows for terminal width `width`. */
++	renderContent(width: number, theme: Theme = currentTheme()): string[] {
++		const rows: string[] = [];
++		const pushLine = (text: string): void => {
++			rows.push(truncateToWidth(text, Math.max(1, width)));
++		};
++		const pushDivider = (): void => {
++			rows.push(theme.fg("dim", theme.symbols.box.horizontal.repeat(Math.max(0, width))));
++		};
 +
 +		const source = this.#options.credentialSource;
-+		this.#line(
++		pushLine(
 +			theme.fg(
 +				"muted",
 +				source
@@ -2363,15 +2315,14 @@ index 0000000..76c32f4
 +					: "credentials from stored OAuth logins (/login adds more)",
 +			),
 +		);
-+		this.addChild(new Spacer(1));
++		rows.push("");
 +
-+		const accounts = this.#options.accounts();
-+		this.#accounts = accounts;
-+		this.#accountsByCredentialId = new Map(accounts.map(account => [account.credentialId, account]));
++		const accounts = this.#syncAccounts();
 +		const total = accounts.length;
-+		if (total > 0) this.#selectedIndex = Math.max(0, Math.min(this.#selectedIndex, total - 1));
++		const successIcon = theme.symbols.symbol("status.success");
++		const cursorIcon = theme.symbols.symbol("nav.cursor");
 +		if (total === 0) {
-+			this.#line(theme.fg("dim", "No stored OAuth accounts for this provider."));
++			pushLine(theme.fg("dim", "No stored OAuth accounts for this provider."));
 +		} else {
 +			const start =
 +				total <= ACCOUNT_WINDOW
@@ -2380,27 +2331,77 @@ index 0000000..76c32f4
 +			const end = Math.min(start + ACCOUNT_WINDOW, total);
 +			for (let index = start; index < end; index++) {
 +				const account = accounts[index];
-+				if (account) this.#accountRow(account, index);
++				if (!account) continue;
++				const selected = index === this.#selectedIndex;
++				const rank = this.#options.priorityRank(account);
++				const label = sanitizeStatusText(account.label);
++				const markers: string[] = [];
++				if (account.active) markers.push(theme.fg("success", `${successIcon} active`));
++				if (this.#options.isDefault(account)) markers.push(theme.fg("accent", "★ default"));
++				if (rank !== undefined) markers.push(theme.fg("muted", `priority ${rank}`));
++				const number = `${account.position + 1}.`;
++				const head = selected
++					? `${theme.fg("accent", `${cursorIcon} `)}${theme.fg("accent", `${number} ${label}`)}`
++					: `  ${number} ${label}`;
++				pushLine(markers.length > 0 ? `${head}  ${markers.join("  ")}` : head);
++
++				const quota = this.#options.quotaFor(account);
++				if (quota) pushLine(theme.fg("dim", `      ${sanitizeStatusText(quota)}`));
++				if (account.active) {
++					pushLine(theme.fg("dim", "      in use by this session"));
++				}
 +			}
 +			if (total > ACCOUNT_WINDOW) {
-+				this.#line(theme.fg("dim", `showing ${start + 1}-${end} of ${total}`));
++				pushLine(theme.fg("dim", `showing ${start + 1}-${end} of ${total}`));
 +			}
 +		}
 +
-+		this.#logPane();
++		const events = this.#options.events();
++		pushDivider();
++		if (!this.#showLog) {
++			const count = events.length;
++			pushLine(
++				theme.fg(
++					"muted",
++					count === 0
++						? "Session account changes: none — l to expand"
++						: `Session account changes: ${count} — l to expand`,
++				),
++			);
++		} else {
++			pushLine(theme.style("muted strong", "Session account changes"));
++			if (events.length === 0) {
++				pushLine(theme.fg("dim", "  No account changes this session."));
++			} else {
++				// AuthStorage hands back oldest-first; the newest switch is the one the
++				// user is trying to explain, so it leads.
++				const newestFirst = [...events].reverse();
++				const shown = newestFirst.slice(0, EVENT_WINDOW);
++				for (const { origin, event } of shown) {
++					const from = this.#eventLabel(event.previousCredentialId);
++					const to = this.#eventLabel(event.credentialId, event.email, event.accountId);
++					const head = `  ${formatEventTime(event.atMs)} ${sanitizeStatusText(event.provider)} ${sanitizeStatusText(origin)}  ${from} → ${to}`;
++					pushLine(`${theme.fg("dim", head)}  ${theme.fg("muted", sanitizeStatusText(event.reason))}`);
++					if (event.detail) pushLine(theme.fg("dim", `           ${sanitizeStatusText(event.detail)}`));
++				}
++				const hidden = newestFirst.length - shown.length;
++				if (hidden > 0) pushLine(theme.fg("dim", `  +${hidden} older change${hidden === 1 ? "" : "s"}`));
++			}
++		}
 +
-+		this.addChild(new PanelDivider());
-+		this.#line(theme.fg("muted", KEY_HINT));
++		pushDivider();
++		pushLine(theme.fg("muted", KEY_HINT));
 +		const status = this.#status;
 +		if (status) {
 +			const color = status.tone === "error" ? "error" : status.tone === "warning" ? "warning" : "success";
-+			this.#line(theme.fg(color, sanitizeStatusText(status.message)));
++			pushLine(theme.fg(color, sanitizeStatusText(status.message)));
 +		}
++		return rows;
 +	}
 +
 +	/** Re-read the live callbacks and repaint (after an external mutation). */
 +	refresh(): void {
-+		this.#update();
++		this.#syncAccounts();
 +		this.#options.requestRender();
 +	}
 +
@@ -2415,56 +2416,67 @@ index 0000000..76c32f4
 +		this.#apply(this.#options.onMove(account, delta));
 +	}
 +
-+	handleInput(keyData: string): void {
-+		if (matchesSelectCancel(keyData)) {
++	/** Handle a parsed key event from the reactive overlay shell. */
++	handleKey(key: KeyEvent): boolean {
++		if (key.kind === "release") return false;
++		if (matchesSelectCancel(key)) {
 +			this.#options.onCancel();
-+			return;
++			return true;
 +		}
-+		if (matchesKey(keyData, "shift+up")) {
++		if (key.id === "shift+up") {
 +			this.#move(-1);
-+			return;
++			return true;
 +		}
-+		if (matchesKey(keyData, "shift+down")) {
++		if (key.id === "shift+down") {
 +			this.#move(1);
-+			return;
++			return true;
 +		}
-+		if (matchesSelectUp(keyData)) {
++		const selectId = selectKeyId(key);
++		if (selectId === "up") {
 +			const total = this.#accounts.length;
 +			if (total > 0) this.#selectedIndex = this.#selectedIndex === 0 ? total - 1 : this.#selectedIndex - 1;
 +			this.#status = undefined;
 +			this.refresh();
-+			return;
++			return true;
 +		}
-+		if (matchesSelectDown(keyData)) {
++		if (selectId === "down") {
 +			const total = this.#accounts.length;
 +			if (total > 0) this.#selectedIndex = this.#selectedIndex === total - 1 ? 0 : this.#selectedIndex + 1;
 +			this.#status = undefined;
 +			this.refresh();
-+			return;
++			return true;
 +		}
-+		if (matchesKey(keyData, "enter") || matchesKey(keyData, "return") || keyData === "\n") {
++		if (selectId === "confirm" || key.id === "enter" || key.id === "return") {
 +			const account = this.selectedAccount;
-+			if (!account) return;
-+			this.#apply(this.#options.onSetDefault(account));
-+			return;
++			if (account) this.#apply(this.#options.onSetDefault(account));
++			return true;
 +		}
-+		const printable = extractPrintableText(keyData);
-+		if (printable === "[") {
++		const text = key.text;
++		if (text === "[") {
 +			this.#move(-1);
-+			return;
++			return true;
 +		}
-+		if (printable === "]") {
++		if (text === "]") {
 +			this.#move(1);
-+			return;
++			return true;
 +		}
-+		if (printable === "d") {
++		if (text === "d") {
 +			this.#apply(this.#options.onClearDefault());
-+			return;
++			return true;
 +		}
-+		if (printable === "l") {
++		if (text === "l") {
 +			this.#showLog = !this.#showLog;
 +			this.#status = undefined;
 +			this.refresh();
++			return true;
++		}
++		return false;
++	}
++
++	/** Handle raw terminal key bytes (used by tests). */
++	handleInput(keyData: string): void {
++		for (const event of decodeInput(keyData)) {
++			if (event.type === "key") this.handleKey(event.key);
 +		}
 +	}
 +}
@@ -2490,10 +2502,10 @@ index eb64b2e..131cd78 100644
  	OAuthAccountSummary,
  	OAuthCredential,
 diff --git a/packages/coding-agent/src/session/session-advisors.ts b/packages/coding-agent/src/session/session-advisors.ts
-index b3485a8..755e71c 100644
+index dd222a9..8a79917 100644
 --- a/packages/coding-agent/src/session/session-advisors.ts
 +++ b/packages/coding-agent/src/session/session-advisors.ts
-@@ -581,6 +581,18 @@ export interface AdvisorStatusOverviewEntry {
+@@ -618,6 +618,18 @@ export interface AdvisorStatusOverviewEntry {
  	isPaused: boolean;
  }
  
@@ -2512,7 +2524,7 @@ index b3485a8..755e71c 100644
  /** Owns advisor runtimes, delivery policy, context maintenance, and status reporting. */
  export class SessionAdvisors {
  	readonly #host: SessionAdvisorsHost;
-@@ -3010,6 +3022,27 @@ export class SessionAdvisors {
+@@ -3279,6 +3291,27 @@ export class SessionAdvisors {
  		return { configured: this.#advisorEnabled, advisors };
  	}
  
@@ -2679,20 +2691,26 @@ index 0000000..2cbd8b2
 +	return { moved: true, rank: target + 1, total: list.length };
 +}
 diff --git a/packages/coding-agent/src/slash-commands/helpers/active-oauth-account.ts b/packages/coding-agent/src/slash-commands/helpers/active-oauth-account.ts
-index 2303cc5..595fed8 100644
+index a6e2be4..a035324 100644
 --- a/packages/coding-agent/src/slash-commands/helpers/active-oauth-account.ts
 +++ b/packages/coding-agent/src/slash-commands/helpers/active-oauth-account.ts
-@@ -1,6 +1,7 @@
+@@ -1,7 +1,13 @@
  import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
--import type { OAuthAccountIdentity } from "../../session/auth-storage";
+ import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
+-import type { AuthStorage, OAuthAccountIdentity } from "../../session/auth-storage";
 -import { sanitizeText } from "@oh-my-pi/pi-utils";
 +import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-+import type { DefaultAccountFallover, OAuthAccountIdentity, OAuthAccountSummary } from "../../session/auth-storage";
++import type {
++	AuthStorage,
++	DefaultAccountFallover,
++	OAuthAccountIdentity,
++	OAuthAccountSummary,
++} from "../../session/auth-storage";
 +import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
  
  /** Codex's orgName is the login-time plan, not a workspace name. */
  export function codexUsagePlan(report: UsageReport): string | undefined {
-@@ -87,6 +88,33 @@ export function formatActiveAccountLabel(identity: OAuthAccountIdentity | undefi
+@@ -102,6 +108,38 @@ export function formatActiveAccountLabel(identity: OAuthAccountIdentity | undefi
  	return org && org !== base ? `${base} (${org})` : base;
  }
  
@@ -2723,10 +2741,15 @@ index 2303cc5..595fed8 100644
 +	return account.email || account.accountId || account.projectId || account.enterpriseUrl?.trim() || undefined;
 +}
 +
++function normalizeIdentityValue(value: string | undefined): string | undefined {
++	const trimmed = value?.trim();
++	return trimmed ? trimmed.toLowerCase() : undefined;
++}
++
  /**
-  * True when a single usage-limit column belongs to the given OAuth identity.
-  *
-@@ -160,3 +188,29 @@ export function reportMatchesActiveAccount(report: UsageReport, identity: Active
+  * True when a usage column belongs to the active account. OAuth uses shared report attribution;
+  * pinned API keys require a durable row ID, including IDs carried by merged same-account reports.
+@@ -127,3 +165,29 @@ export function reportMatchesActiveAccount(report: UsageReport, identity: Active
  	if (!identity) return false;
  	return report.limits.some(limit => limitMatchesActiveAccount(report, limit, identity));
  }
@@ -2756,12 +2779,77 @@ index 2303cc5..595fed8 100644
 +			: "";
 +	return `${providerName}: default account ${label(fallover.defaultCredentialId)} is temporarily unavailable${retryClause} — using ${label(fallover.usedCredentialId)} for the rest of this session.`;
 +}
+diff --git a/packages/coding-agent/src/ui/overlays/panels/account-manager-selector.tsx b/packages/coding-agent/src/ui/overlays/panels/account-manager-selector.tsx
+new file mode 100644
+index 0000000..1088f53
+--- /dev/null
++++ b/packages/coding-agent/src/ui/overlays/panels/account-manager-selector.tsx
+@@ -0,0 +1,59 @@
++/** @jsxImportSource @oh-my-pi/pi-tui */
++/**
++ * Reactive overlay wrapper around {@link AccountManagerSelectorComponent} for `/account`.
++ */
++import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
++import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
++import {
++	type AccountManagerActionResult,
++	type AccountManagerEventRow,
++	type AccountManagerOptions,
++	AccountManagerSelectorComponent,
++} from "../../../modes/components/account-manager-selector";
++import { boxRows, termOf } from "../../styles/panels/common";
++
++export type { AccountManagerActionResult, AccountManagerEventRow };
++
++interface AccountManagerTerm {
++	readonly model: AccountManagerSelectorComponent;
++	readonly version: number;
++}
++
++defineRolePainter("col", "omp.accountManager", (node, cx): Block => {
++	if (cx.width < 6) return EMPTY_BLOCK;
++	const { model } = termOf<AccountManagerTerm>(node);
++	if (!model) return EMPTY_BLOCK;
++	const inner = cx.width - 4;
++	const content = ["", ...model.renderContent(inner, cx.theme), ""];
++	return { rows: boxRows(cx.theme, model.title, content, cx.width) };
++});
++
++export type AccountManagerSelectorProps = Omit<AccountManagerOptions, "requestRender">;
++
++export function AccountManagerSelector(props: AccountManagerSelectorProps): JSXNode {
++	const version = signal(0);
++	const model = new AccountManagerSelectorComponent({
++		...props,
++		requestRender: () => version.set(version() + 1),
++	});
++	return (
++		<col
++			role="omp.accountManager"
++			gap="none"
++			term={() => ({ model, version: version() })}
++			onKey={key => model.handleKey(key)}
++		>
++			<text
++				key="body"
++				wrap="none"
++				text={() => {
++					version();
++					return model
++						.renderContent(100)
++						.map(line => Bun.stripANSI(line))
++						.join("\n");
++				}}
++			/>
++		</col>
++	);
++}
 diff --git a/packages/coding-agent/test/modes/components/account-manager-selector.test.ts b/packages/coding-agent/test/modes/components/account-manager-selector.test.ts
 new file mode 100644
-index 0000000..3488133
+index 0000000..9b1ab2f
 --- /dev/null
 +++ b/packages/coding-agent/test/modes/components/account-manager-selector.test.ts
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,260 @@
 +import { beforeAll, describe, expect, it } from "bun:test";
 +import {
 +	type AccountManagerActionResult,
@@ -2769,12 +2857,13 @@ index 0000000..3488133
 +	type AccountManagerOptions,
 +	AccountManagerSelectorComponent,
 +} from "@oh-my-pi/pi-coding-agent/modes/components/account-manager-selector";
-+import { initTheme, theme } from "@oh-my-pi/pi-tui/theme";
++import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 +import { toSessionPinAccounts } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/session-pin";
-+import type { SessionPinAccount } from "@oh-my-pi/pi-tui/overlays/session-account-selector";
++import type { SessionPinAccount } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/session-account-selector";
++import { initTheme } from "../../../src/ui/theme/service";
 +
-+beforeAll(async () => {
-+	await initTheme();
++beforeAll(() => {
++	initTheme();
 +});
 +
 +const WIDTH = 120;
@@ -2895,7 +2984,7 @@ index 0000000..3488133
 +
 +		// The session's credential is the highlighted row and the only "active" one.
 +		expect(harness.component.selectedAccount?.credentialId).toBe(12);
-+		expect(rowFor(lines, second.label)).toContain(theme.nav.cursor);
++		expect(rowFor(lines, second.label)).toContain(currentTheme().symbols.symbol("nav.cursor"));
 +		expect(rowFor(lines, second.label)).toContain("active");
 +		expect(rowFor(lines, first.label)).not.toContain("active");
 +		expect(rowFor(lines, third.label)).not.toContain("active");

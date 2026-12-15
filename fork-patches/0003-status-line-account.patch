@@ -1,30 +1,26 @@
 diff --git a/packages/coding-agent/src/cli/gallery-fixtures/segments.ts b/packages/coding-agent/src/cli/gallery-fixtures/segments.ts
-index f335bf0..e637ff4 100644
+index 285bd0e..6044fbb 100644
 --- a/packages/coding-agent/src/cli/gallery-fixtures/segments.ts
 +++ b/packages/coding-agent/src/cli/gallery-fixtures/segments.ts
-@@ -114,6 +114,32 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
- 				{ label: "advisor error", session: { advisorStatus: "error" } },
- 				{ label: "advisor paused", session: { advisorStatus: "paused" } },
- 				{ label: "advisor done (yielded)", session: { advisorStatus: "running", advisorYielded: true } },
+@@ -80,6 +80,28 @@ function variantsFor(id: StatusLineSegmentId): readonly SegmentVariantSpec[] {
+ 				{ label: "advisor error", facts: { advisor: { status: "error", yielded: false } } },
+ 				{ label: "advisor idle", facts: { advisor: { status: "idle", yielded: false } } },
+ 				{ label: "advisor done (yielded)", facts: { advisor: { status: "running", yielded: true } } },
 +				{
 +					label: "account chip",
-+					context: {
-+						options: { model: { showThinkingLevel: true, showAccount: true } },
-+						account: { label: "dev@example.com", fellBack: false },
-+					},
++					options: { model: { showThinkingLevel: true, showAccount: true } },
++					facts: { account: { label: "dev@example.com", fellBack: false } },
 +				},
 +				{
 +					label: "account fell over off the default",
-+					context: {
-+						options: { model: { showThinkingLevel: true, showAccount: true } },
-+						account: { label: "backup@example.com (Acme)", fellBack: true },
-+					},
++					options: { model: { showThinkingLevel: true, showAccount: true } },
++					facts: { account: { label: "backup@example.com (Acme)", fellBack: true } },
 +				},
 +				{
 +					label: "advisor account off the default",
-+					session: { advisorStatus: "running" },
-+					context: {
-+						options: { model: { showThinkingLevel: true, showAccount: true } },
++					options: { model: { showThinkingLevel: true, showAccount: true } },
++					facts: {
++						advisor: { status: "running", yielded: false },
 +						account: {
 +							label: "dev@example.com",
 +							fellBack: false,
@@ -32,33 +28,306 @@ index f335bf0..e637ff4 100644
 +						},
 +					},
 +				},
- 			];
- 		case "mode":
- 			return [
+ 				{
+ 					label: "provider prefix",
+ 					options: { model: { showProvider: true } },
+diff --git a/packages/coding-agent/src/modes/interactive/status-line.ts b/packages/coding-agent/src/modes/interactive/status-line.ts
+index a57df0d..bd1655c 100644
+--- a/packages/coding-agent/src/modes/interactive/status-line.ts
++++ b/packages/coding-agent/src/modes/interactive/status-line.ts
+@@ -725,6 +725,10 @@ export class SessionStatusLine implements StatusLineModel {
+ 		const collab = this.#collab();
+ 		const autoCompact = this.#autoCompact();
+ 
++		const effective = effectiveStatusSettings(this.settings());
++		const account = effective.segmentOptions.model?.showAccount
++			? (statusLineHost.resolveAccountStatus?.(session) ?? null)
++			: null;
+ 		const advisorOverview = session.getAdvisorStatusOverview?.();
+ 		const advisorStatuses = advisorOverview?.configured ? advisorOverview.advisors.map(a => a.status) : [];
+ 		const advisorCost = session.getAdvisorCost();
+@@ -757,6 +761,7 @@ export class SessionStatusLine implements StatusLineModel {
+ 				? { autoResolvedLevel: session.autoResolvedThinkingLevel() }
+ 				: {}),
+ 			...(fastTier ? { fastTier } : {}),
++			...(account ? { account } : {}),
+ 			...(advisorStatuses.length > 0
+ 				? {
+ 						advisor: {
+diff --git a/packages/coding-agent/src/modes/status-line-host.ts b/packages/coding-agent/src/modes/status-line-host.ts
+index cbf2b4c..de89953 100644
+--- a/packages/coding-agent/src/modes/status-line-host.ts
++++ b/packages/coding-agent/src/modes/status-line-host.ts
+@@ -3,7 +3,11 @@ import { Settings, settings } from "../config/settings";
+ import type { AgentSession } from "../session/agent-session";
+ import { getSessionCompactionBoundaries } from "../session/context-usage-runtime";
+ import { claimResetExpiryNotice, classifyResetExpiry } from "../session/reset-expiry";
+-import { limitMatchesActiveAccount, sessionActiveAccount } from "../slash-commands/helpers/active-oauth-account";
++import {
++	formatAccountLabelAmong,
++	limitMatchesActiveAccount,
++	sessionActiveAccount,
++} from "../slash-commands/helpers/active-oauth-account";
+ import { resolveActiveRepoContextSync } from "../utils/active-repo-context";
+ import { GH_COMMAND_TIMEOUT_MS, github } from "../utils/github";
+ import { calculateTokensPerSecond } from "../utils/token-rate";
+@@ -32,7 +36,9 @@ import { usageRefreshIntervalMs } from "../config/model-settings";
+  * fixtures) still render; a live `AgentSession` satisfies it structurally.
+  */
+ export type StatusLineHostSession = StatusLineSession &
+-	Partial<Pick<AgentSession, "settings" | "modelRegistry" | "sessionId" | "fetchUsageReports">>;
++	Partial<
++		Pick<AgentSession, "settings" | "modelRegistry" | "sessionId" | "fetchUsageReports" | "getAdvisorAccountBindings">
++	>;
+ 
+ /** Application policy and runtime services consumed by the portable status renderer. */
+ export const statusLineHost: StatusLineHost<StatusLineHostSession> = {
+@@ -57,6 +63,52 @@ export const statusLineHost: StatusLineHost<StatusLineHostSession> = {
+ 	goalStatusInFooter: session => cfgGoalStatusInFooter.get(session.settings ?? settings),
+ 	activeAccount: (session, provider) =>
+ 		sessionActiveAccount(session.modelRegistry?.authStorage, provider, session.sessionId),
++	/**
++	 * `oauth.accounts` marks only the session-sticky row `active`, so the
++	 * chip stays hidden until the session has really resolved a credential —
++	 * unlike `oauth.identity`, which falls back to the first stored
++	 * row and would name an account no request has used yet. Fallover is
++	 * decided on durable credential ids, not labels: two subscriptions can
++	 * share one email, and the one-shot
++	 * `AuthStorage.consumeDefaultAccountFallover` notice belongs to the
++	 * session's warning, not to a chip that must keep flagging it all session.
++	 */
++	resolveAccountStatus: session => {
++		const provider = session.state.model?.provider ?? session.model?.provider;
++		const authStorage = session.modelRegistry?.authStorage;
++		if (!provider || !authStorage) return null;
++		const stored = authStorage.oauth.accounts(provider, session.sessionId);
++		const active = stored.find(account => account.active);
++		if (!active) return null;
++		const label = formatAccountLabelAmong(active, stored);
++		if (!label) return null;
++		const defaultCredentialId = authStorage.getDefaultAccountCredentialId(provider);
++		const fellBack = defaultCredentialId !== undefined && defaultCredentialId !== active.credentialId;
++		// Advisors run as their own provider sessions, so each can be stuck to a
++		// different credential than the primary (usage fallover hits them
++		// independently, and an advisor can be configured on another provider
++		// entirely). Every live advisor binding is reported — a match with the
++		// primary is the confirmation the chip exists for — but advisors sharing
++		// one account collapse into a single chip so a wide roster costs one
++		// cell, not one per advisor.
++		// Optional invocation: lightweight session doubles in tests need not
++		// implement the accessor.
++		const advisors: { slug: string; label: string; fellBack: boolean }[] = [];
++		for (const binding of session.getAdvisorAccountBindings?.() ?? []) {
++			const advisorStored = authStorage.oauth.accounts(binding.provider, binding.providerSessionId);
++			const advisorAccount = advisorStored.find(account => account.active);
++			if (!advisorAccount) continue;
++			const advisorLabel = formatAccountLabelAmong(advisorAccount, advisorStored);
++			if (!advisorLabel || advisors.some(entry => entry.label === advisorLabel)) continue;
++			const advisorDefaultId = authStorage.getDefaultAccountCredentialId(binding.provider);
++			advisors.push({
++				slug: binding.slug,
++				label: advisorLabel,
++				fellBack: advisorDefaultId !== undefined && advisorDefaultId !== advisorAccount.credentialId,
++			});
++		}
++		return advisors.length > 0 ? { label, fellBack, advisors } : { label, fellBack };
++	},
+ 	usageRefreshIntervalMs: () => usageRefreshIntervalMs(settings),
+ 	canFetchUsageReports: session => typeof session.fetchUsageReports === "function",
+ 	fetchUsageReports: (session, signal, background) =>
+diff --git a/packages/coding-agent/src/modes/view-model/status-line/host.ts b/packages/coding-agent/src/modes/view-model/status-line/host.ts
+index 05fbaff..37c9c82 100644
+--- a/packages/coding-agent/src/modes/view-model/status-line/host.ts
++++ b/packages/coding-agent/src/modes/view-model/status-line/host.ts
+@@ -3,7 +3,7 @@ import type { Tool, UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
+ import type { Model } from "@oh-my-pi/pi-catalog/types";
+ import type { JobWidgetEntry } from "../../../tools/details/job-widget";
+ import type { CompactionBoundaries } from "../../../session/context-usage";
+-import type { StatusLineSettings, StatusResetExpiry } from "./types";
++import type { ActiveAccountStatus, StatusLineSettings, StatusResetExpiry } from "./types";
+ 
+ export interface StatusAccountIdentity {
+ 	accountId?: string;
+@@ -166,6 +166,14 @@ export interface StatusLineHost<TSession extends StatusLineSession = StatusLineS
+ 	getSessionSettingsRevision(session: TSession): number;
+ 	goalStatusInFooter(session: TSession): boolean;
+ 	activeAccount(session: TSession, provider: string): StatusAccountIdentity | undefined;
++	/**
++	 * Credential actually serving this session on the active model's provider,
++	 * plus whether it is not the configured `providers.defaultAccount`, and the
++	 * accounts live advisors are stuck to. Resolved by the host: it reads the
++	 * credential store, which renderers never touch. Omitted by hosts that do
++	 * not surface the account chip.
++	 */
++	resolveAccountStatus?(session: TSession): ActiveAccountStatus | null;
+ 	/** Usage refresh interval in milliseconds (`usage.refreshInterval`); `null` when polling is off. */
+ 	usageRefreshIntervalMs(): number | null;
+ 	canFetchUsageReports(session: TSession): boolean;
+diff --git a/packages/coding-agent/src/modes/view-model/status-line/types.ts b/packages/coding-agent/src/modes/view-model/status-line/types.ts
+index 9de3f7e..5e7b598 100644
+--- a/packages/coding-agent/src/modes/view-model/status-line/types.ts
++++ b/packages/coding-agent/src/modes/view-model/status-line/types.ts
+@@ -34,6 +34,7 @@ export interface StatusLineSegmentOptions {
+ 		showProvider?: boolean;
+ 		display?: "name" | "id" | "full";
+ 		maxLength?: number;
++		showAccount?: boolean;
+ 	};
+ 	/** `truncate` picks the end cut past `maxLength`: `start` (default) keeps the tail, `end` keeps the head. */
+ 	path?: { abbreviate?: boolean; maxLength?: number; stripWorkPrefix?: boolean; truncate?: "start" | "end" };
+@@ -63,6 +64,24 @@ export interface StatusLineSettings {
+ 	contextLine?: ContextLineMode;
+ }
+ 
++/** Account chip payload for the model segment (`segmentOptions.model.showAccount`). */
++export interface ActiveAccountStatus {
++	/** Display label of the serving credential: email, else account/project id, org-suffixed when distinct. */
++	label: string;
++	/**
++	 * True when `providers.defaultAccount` pins a different credential than the
++	 * one serving this session — a usage-limit fallover off the default, or a
++	 * default changed after the session pinned its sibling.
++	 */
++	fellBack: boolean;
++	/**
++	 * Advisor bindings whose serving account differs from the primary's;
++	 * empty/absent when every advisor is served by the same credential as the
++	 * primary model (the common case, which must not add chip noise).
++	 */
++	advisors?: readonly { slug: string; label: string; fellBack: boolean }[];
++}
++
+ /** How close an account's saved resets are to expiring, when it is worth a warning. */
+ export interface StatusResetExpiry {
+ 	/** `soon`: within 7 days; `imminent`: within 24 hours. */
+diff --git a/packages/coding-agent/src/ui/status/facts.ts b/packages/coding-agent/src/ui/status/facts.ts
+index 6c4d80a..12bae93 100644
+--- a/packages/coding-agent/src/ui/status/facts.ts
++++ b/packages/coding-agent/src/ui/status/facts.ts
+@@ -6,7 +6,7 @@
+  */
+ import type { Model } from "@oh-my-pi/pi-ai";
+ import type { FastServiceTier } from "../../config/service-tier";
+-import type { StatusLineSettings } from "../../modes/view-model/status-line/types";
++import type { ActiveAccountStatus, StatusLineSettings } from "../../modes/view-model/status-line/types";
+ import type { JobWidgetView } from "../../tools/details/job-widget";
+ import type { LoopConditionConfig, LoopLimitRuntime } from "../../modes/view-model/status-line/loop";
+ import type { PromptCacheStatus, SessionTreePosition } from "../../modes/view-model/status-line/host";
+@@ -124,6 +124,8 @@ export interface StatusFacts {
+ 	/** Anthropic usage-limit stage label (wrap-up allowance, low priority). */
+ 	readonly slowModeLabel?: string;
+ 	readonly advisor?: StatusAdvisor;
++	/** Serving credential and advisor accounts when `segmentOptions.model.showAccount` is enabled. */
++	readonly account?: ActiveAccountStatus | null;
+ 	/** Session title; also seeds the session accent. */
+ 	readonly sessionName?: string;
+ 	readonly sessionId?: string;
+diff --git a/packages/coding-agent/src/ui/status/segments.ts b/packages/coding-agent/src/ui/status/segments.ts
+index f778fa4..66d7450 100644
+--- a/packages/coding-agent/src/ui/status/segments.ts
++++ b/packages/coding-agent/src/ui/status/segments.ts
+@@ -13,6 +13,7 @@ import type { StatusLineSegmentId } from "../../config/status-line-schema";
+ import { STATUS_LINE_PRESETS } from "../../modes/view-model/status-line/presets";
+ import type { StatusLineSegmentOptions, StatusLineSettings } from "../../modes/view-model/status-line/types";
+ import { sanitizeStatusText } from "../../modes/view-model/chrome/shared";
++import { TRUNCATE_LENGTHS } from "../../utils/render-utils";
+ import { truncateToWidth } from "../../utils/text-width";
+ import type { SessionSpend } from "../../session/session-entries";
+ import { sessionSpend, spendSinceFork } from "../../session/session-spend";
+@@ -44,12 +45,19 @@ export function effectiveStatusSettings(settings: StatusLineSettings): Effective
+ 	for (const source of [preset.segmentOptions, settings.segmentOptions] as Record<string, object>[]) {
+ 		for (const id in source) options[id] = { ...options[id], ...source[id] };
+ 	}
++	const segmentOptions = options as StatusLineSegmentOptions;
++	// The account chip is a custom-preset knob, like `leftSegments` /
++	// `rightSegments` below: built-in presets keep their fixed model segment
++	// even when the option is present in user settings.
++	if (!custom && segmentOptions.model?.showAccount) {
++		segmentOptions.model = { ...segmentOptions.model, showAccount: false };
++	}
+ 	return {
+ 		...settings,
+ 		leftSegments: custom ? (settings.leftSegments ?? preset.leftSegments) : preset.leftSegments,
+ 		rightSegments: custom ? (settings.rightSegments ?? preset.rightSegments) : preset.rightSegments,
+ 		separator: settings.separator ?? preset.separator,
+-		segmentOptions: options as StatusLineSegmentOptions,
++		segmentOptions,
+ 	};
+ }
+ 
+@@ -146,6 +154,43 @@ function modelLabel(facts: StatusFacts, options: StatusLineSegmentOptions["model
+ }
+ 
+ const ADVISOR_COLORS = { error: "error", quota_exhausted: "warning", running: "success", idle: "dim" } as const;
++const ADVISOR_ACCOUNT_CHIP_CAP = 2;
++
++function withIcon(icon: string, text: string): string {
++	return icon ? `${icon} ${text}` : text;
++}
++
++function appendModelAccountChips(input: SegInput, pieces: LookPiece[], spans: TspSpan[]): void {
++	const account = input.options.model?.showAccount ? input.facts.account : null;
++	if (!account) return;
++	const color = account.fellBack ? "warning" : "muted";
++	const iconName = account.fellBack ? "accountFallover" : "account";
++	const iconGlyph = input.symbols.icon(iconName);
++	const label = truncateToWidth(sanitizeStatusText(account.label), TRUNCATE_LENGTHS.SHORT);
++	pieces.push({ t: " ", s: color }, { icon: iconName, s: color }, { t: label, s: color });
++	spans.push(span(` ${withIcon(iconGlyph, label)}`, color));
++
++	const advisors = account.advisors ?? [];
++	const advisorGlyph = input.symbols.icon("advisor");
++	for (const advisor of advisors.slice(0, ADVISOR_ACCOUNT_CHIP_CAP)) {
++		const advisorColor = advisor.fellBack ? "warning" : "muted";
++		const advisorIconName = advisor.fellBack ? "accountFallover" : "account";
++		const advisorIconGlyph = input.symbols.icon(advisorIconName);
++		const advisorLabel = truncateToWidth(sanitizeStatusText(advisor.label), TRUNCATE_LENGTHS.SHORT);
++		pieces.push(
++			{ t: " ", s: advisorColor },
++			{ icon: "advisor", s: advisorColor, space: "none" },
++			{ icon: advisorIconName, s: advisorColor },
++			{ t: advisorLabel, s: advisorColor },
++		);
++		spans.push(span(` ${advisorGlyph}${withIcon(advisorIconGlyph, advisorLabel)}`, advisorColor));
++	}
++	if (advisors.length > ADVISOR_ACCOUNT_CHIP_CAP) {
++		const extra = `+${advisors.length - ADVISOR_ACCOUNT_CHIP_CAP}`;
++		pieces.push({ t: ` ${extra}`, s: "muted" });
++		spans.push(span(` ${extra}`, "muted"));
++	}
++}
+ 
+ function piSeg(input: SegInput): SegView {
+ 	const { facts } = input;
+@@ -214,6 +259,7 @@ function modelSeg(input: SegInput): SegView {
+ 	} else pieces.push({ icon: "model", s: look });
+ 	pieces.push({ t: name, s: look });
+ 	const spans: TspSpan[] = [span(name, native)];
++	appendModelAccountChips(input, pieces, spans);
+ 	const advisor = facts.advisor;
+ 	if (advisor) {
+ 		const color = ADVISOR_COLORS[advisor.status];
 diff --git a/packages/coding-agent/test/modes/components/status-line/component.test.ts b/packages/coding-agent/test/modes/components/status-line/component.test.ts
-index ace536a..9231a87 100644
+index 8c2ea49..cb1a797 100644
 --- a/packages/coding-agent/test/modes/components/status-line/component.test.ts
 +++ b/packages/coding-agent/test/modes/components/status-line/component.test.ts
-@@ -1,9 +1,14 @@
+@@ -1,6 +1,12 @@
  import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 -import { Settings } from "../../../../src/config/settings";
++import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 +import { Settings, settings } from "../../../../src/config/settings";
- import { StatusLineComponent } from "@oh-my-pi/pi-tui/status-line/component";
- import { statusLineHost } from "@oh-my-pi/pi-coding-agent/modes/status-line-host";
- import { loadTheme } from "@oh-my-pi/pi-tui/theme/loader";
--import { getThemeByName, setThemeInstance } from "@oh-my-pi/pi-tui/theme";
-+import { getThemeByName, setThemeInstance, theme } from "@oh-my-pi/pi-tui/theme";
+ import { SessionStatusLine } from "../../../../src/modes/interactive/status-line";
 +import {
 +	cfgStatusLineLeftSegments,
 +	cfgStatusLinePreset,
 +	cfgStatusLineSegmentOptions,
 +} from "../../../../src/modes/settings";
- import type { AgentSession } from "../../../../src/session/agent-session";
- import { StatusLineTestComponents } from "../../../helpers/status-line";
- 
-@@ -239,4 +244,65 @@ describe("StatusLineComponent", () => {
- 			setThemeInstance(baseTheme);
- 		}
+ import type { AgentViewSession } from "../../../../src/session/agent-session-handle";
+ import { SessionManager } from "../../../../src/session/session-manager";
+ import { statusSegs } from "../../../../src/ui/status/status-line";
+@@ -168,4 +174,71 @@ describe("session status line", () => {
+ 			.join(" ");
+ 		expect(rendered).toBe("90.00%");
  	});
 +
 +	// The chip is the only place the user can see WHICH account serves the
@@ -74,9 +343,15 @@ index ace536a..9231a87 100644
 +			{ position: 0, credentialId: 21, email: "codex-default@example.com", active: false },
 +			{ position: 1, credentialId: 22, email: "codex-sibling@example.com", active: true },
 +		];
++		const base = makeSession();
 +		const session = {
-+			...makeSessionWithLastMessage(null),
++			...base,
 +			sessionId: "primary-session",
++			state: {
++				...base.state,
++				model: { id: "opus", name: "Opus", contextWindow: 128000, provider: "anthropic", input: ["text"] },
++			},
++			model: { id: "opus", name: "Opus", contextWindow: 128000, provider: "anthropic", input: ["text"] },
 +			modelRegistry: {
 +				isUsingOAuth: () => true,
 +				isUsingSubscription: () => true,
@@ -93,26 +368,26 @@ index ace536a..9231a87 100644
 +			getAdvisorAccountBindings: () => [
 +				{ slug: "architect", provider: "openai-codex", providerSessionId: "primary-session-advisor-architect" },
 +			],
-+		};
-+		session.state.model = { name: "Opus", contextWindow: 128000, provider: "anthropic" } as never;
++		} as unknown as AgentViewSession;
 +
++		const symbols = currentTheme().symbols;
 +		cfgStatusLinePreset.set(settings, "custom");
 +		cfgStatusLineLeftSegments.set(settings, ["model"]);
 +		cfgStatusLineSegmentOptions.set(settings, { model: { showAccount: true } });
 +		try {
-+			const custom = statusLines.track(new StatusLineComponent(session as unknown as AgentSession, statusLineHost));
-+			const stripped = Bun.stripANSI(custom.getTopBorder(WIDE_ENOUGH_FOR_COST_SEGMENT).content);
-+			expect(stripped).toContain(`${theme.icon.account} primary@example.com`);
++			const stripped = statusText(session);
++			expect(stripped).toContain(`${symbols.icon("account")} primary@example.com`);
 +			// Advisor chip carries the advisor icon and the fallover glyph, since
 +			// the advisor is not on its provider's default account.
-+			expect(stripped).toContain(`${theme.icon.advisor}${theme.icon.accountFallover} codex-sibling@example.com`);
++			expect(stripped).toContain(
++				`${symbols.icon("advisor")}${symbols.icon("accountFallover")} codex-sibling@example.com`,
++			);
 +			expect(stripped).not.toContain("sibling@example.com codex-default");
 +
 +			// The chip is a custom-preset knob: the same option under a built-in
 +			// preset renders nothing.
 +			cfgStatusLinePreset.set(settings, "default");
-+			const builtin = statusLines.track(new StatusLineComponent(session as unknown as AgentSession, statusLineHost));
-+			const builtinStripped = Bun.stripANSI(builtin.getTopBorder(WIDE_ENOUGH_FOR_COST_SEGMENT).content);
++			const builtinStripped = statusText(session);
 +			expect(builtinStripped).not.toContain("primary@example.com");
 +			expect(builtinStripped).not.toContain("codex-sibling@example.com");
 +		} finally {
@@ -122,3 +397,134 @@ index ace536a..9231a87 100644
 +		}
 +	});
  });
+diff --git a/packages/coding-agent/test/ui/status/status-line-account.test.ts b/packages/coding-agent/test/ui/status/status-line-account.test.ts
+new file mode 100644
+index 0000000..0517eaa
+--- /dev/null
++++ b/packages/coding-agent/test/ui/status/status-line-account.test.ts
+@@ -0,0 +1,94 @@
++import { describe, expect, test } from "bun:test";
++import { createRoot } from "@oh-my-pi/pi-tui";
++import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
++import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
++import type { ActiveAccountStatus, StatusLineSettings } from "../../../src/modes/view-model/status-line/types";
++import type { StatusFacts } from "../../../src/ui/status/facts";
++import { createStatusLine } from "../../../src/ui/status/status-line";
++import "../../../src/ui/styles/status";
++import { corpusStatusFacts } from "./fixture";
++
++function renderModelLine(account: ActiveAccountStatus | null | undefined, showAccount?: boolean) {
++	const env = staticEnvironment(loadThemeSync("dark", { symbolPreset: "unicode" }));
++	const settings: StatusLineSettings = {
++		preset: "custom",
++		leftSegments: ["model"],
++		rightSegments: [],
++		...(showAccount !== undefined ? { segmentOptions: { model: { showAccount } } } : {}),
++	};
++	const facts: StatusFacts = { ...corpusStatusFacts(), account };
++	let raw = "";
++	createRoot(dispose => {
++		try {
++			const { preview } = createStatusLine({
++				settings: () => settings,
++				facts: () => facts,
++				placement: () => ({ bar: "full", gap: false, autocomplete: false }),
++			});
++			raw = paintNode(env, preview(undefined), 120).rows[0] ?? "";
++		} finally {
++			dispose();
++		}
++	});
++	return { raw, plain: Bun.stripANSI(raw).trim(), env };
++}
++
++describe("status line model segment account chip", () => {
++	test("renders no account text when showAccount is absent", () => {
++		const { plain } = renderModelLine({ label: "dev@example.com", fellBack: false });
++		expect(plain).toContain("Opus");
++		expect(plain).not.toContain("dev@example.com");
++	});
++
++	test("renders the serving account with account icon and fallover icon when off the default", () => {
++		const matching = renderModelLine({ label: "dev@example.com", fellBack: false }, true);
++		const accountIcon = matching.env.theme().symbols.icon("account");
++		const falloverIcon = matching.env.theme().symbols.icon("accountFallover");
++		expect(matching.plain).toContain(`${accountIcon} dev@example.com`);
++		expect(matching.plain).not.toContain(falloverIcon);
++
++		const fellBack = renderModelLine({ label: "backup@example.com (Acme)", fellBack: true }, true);
++		expect(fellBack.plain).toContain(`${falloverIcon} backup@example.com (Acme)`);
++		expect(fellBack.raw).not.toBe(matching.raw);
++	});
++
++	test("adds an advisor-marked chip for an advisor served by another account", () => {
++		const { plain, env } = renderModelLine(
++			{
++				label: "dev@example.com",
++				fellBack: false,
++				advisors: [{ slug: "default", label: "advisor@example.com", fellBack: true }],
++			},
++			true,
++		);
++		const symbols = env.theme().symbols;
++		expect(plain).toContain(`${symbols.icon("account")} dev@example.com`);
++		expect(plain).toContain(`${symbols.icon("advisor")}${symbols.icon("accountFallover")} advisor@example.com`);
++	});
++
++	test("renders only the primary chip when no advisor account differs", () => {
++		const { plain, env } = renderModelLine({ label: "dev@example.com", fellBack: false, advisors: [] }, true);
++		const symbols = env.theme().symbols;
++		expect(plain).toContain(`${symbols.icon("account")} dev@example.com`);
++		expect(plain).not.toContain(symbols.icon("advisor"));
++	});
++
++	test("caps advisor chips at two and counts the remainder", () => {
++		const { plain } = renderModelLine(
++			{
++				label: "dev@example.com",
++				fellBack: false,
++				advisors: [
++					{ slug: "a", label: "one@example.com", fellBack: false },
++					{ slug: "b", label: "two@example.com", fellBack: false },
++					{ slug: "c", label: "three@example.com", fellBack: false },
++				],
++			},
++			true,
++		);
++		expect(plain).toContain("one@example.com");
++		expect(plain).toContain("two@example.com");
++		expect(plain).not.toContain("three@example.com");
++		expect(plain).toContain(" +1");
++	});
++});
+diff --git a/packages/tui/src/theme/data/symbols.json b/packages/tui/src/theme/data/symbols.json
+index d4ad46c..31b02a4 100644
+--- a/packages/tui/src/theme/data/symbols.json
++++ b/packages/tui/src/theme/data/symbols.json
+@@ -85,6 +85,8 @@
+ 			"icon.subscription": "(sub)",
+ 			"icon.advisor": "👁",
+ 			"icon.advisorClosed": "🙈",
++			"icon.account": "📧",
++			"icon.accountFallover": "🔀",
+ 			"icon.time": "⏱",
+ 			"icon.omp": "π",
+ 			"icon.ghost": "👻",
+@@ -404,6 +406,8 @@
+ 			"icon.subscription": "󰙺",
+ 			"icon.advisor": "",
+ 			"icon.advisorClosed": "",
++			"icon.account": "\uf0e0",
++			"icon.accountFallover": "\uf0ec",
+ 			"icon.time": "",
+ 			"icon.omp": "󰵗",
+ 			"icon.ghost": "󰊠",
+@@ -732,6 +736,8 @@
+ 			"icon.subscription": "(sub)",
+ 			"icon.advisor": "(adv)",
+ 			"icon.advisorClosed": "(adv)",
++			"icon.account": "(acct)",
++			"icon.accountFallover": "(alt)",
+ 			"icon.time": "t:",
+ 			"icon.omp": "pi",
+ 			"icon.ghost": "@",
