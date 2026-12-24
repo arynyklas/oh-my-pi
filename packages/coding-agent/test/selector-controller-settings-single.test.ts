@@ -47,6 +47,7 @@ function usageSession(
 				credentials: { snapshot: () => ({ credentials }) },
 				usage,
 				oauth: { identity: () => undefined },
+				getDefaultAccountIdentity: () => undefined,
 			},
 		},
 	};
@@ -86,6 +87,7 @@ const pickerSession = {
 		getAvailable: () => [],
 		getAll: () => [],
 		refreshIfStale: async () => false,
+		onCatalogLanded: () => () => {},
 	},
 };
 

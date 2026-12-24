@@ -665,12 +665,7 @@ export class KeyCascade implements KeysApi {
 					}
 				}
 			}
-			const oauthIdentity: OAuthRequestIdentity = {
-				accountId: credential.accountId,
-				orgId: credential.orgId,
-				region: credential.region,
-				inferenceRegion: credential.inferenceRegion,
-			};
+			const oauthIdentity: OAuthRequestIdentity = { accountId: credential.accountId };
 			return {
 				ok: true,
 				credential: {

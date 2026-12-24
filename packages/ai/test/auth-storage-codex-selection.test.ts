@@ -1494,7 +1494,7 @@ describe("AuthStorage codex oauth ranking", () => {
 				credentialId: paidRow.id,
 				credentialType: "oauth",
 				source: "oauth",
-				oauthIdentity: { orgId: undefined, region: undefined, inferenceRegion: undefined },
+				oauthIdentity: { accountId: "acct-paid" },
 			},
 		});
 	});

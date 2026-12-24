@@ -46,9 +46,11 @@ describe("settings search selection", () => {
 		expect(selectedRow(term)).toContain("Omit Thinking summaries");
 		// `Omit Thinking summaries` leaves the `compo` results; the released rule
 		// falls to its previous (last) index instead of restarting at the top.
+		// The fork's Default Account / Account Priority rows rank Providers above
+		// Tasks here, so the last row is the Tasks one.
 		term.type("o");
-		expect(selectedRow(term)).toContain("Cache Bridge Compaction Tokens");
-		expect(highlightedTab(term)).toContain("Providers");
+		expect(selectedRow(term)).toContain("Subagent Completion Probe");
+		expect(highlightedTab(term)).toContain("Tasks");
 	});
 
 	it("keeps the selected row when deleting a character, while it still matches", () => {

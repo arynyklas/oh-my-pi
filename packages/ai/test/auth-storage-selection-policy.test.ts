@@ -151,7 +151,7 @@ describe("AuthStorage credential selection policy", () => {
 				credentialId: oauthB,
 				credentialType: "oauth",
 				source: "oauth",
-				oauthIdentity: { orgId: undefined, region: undefined, inferenceRegion: undefined },
+				oauthIdentity: { accountId: "account-oauth-b" },
 			},
 		});
 
