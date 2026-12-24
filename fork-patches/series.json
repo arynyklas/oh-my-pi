@@ -1,9 +1,9 @@
 {
-	"base": "v19.6.1",
-	"baseCommit": "5ab17fa19e9128932c8cf8a923704e82870fd913",
+	"base": "v19.8.14",
+	"baseCommit": "b5d5c0788df0edc83b960a1765eae2158de9b53e",
 	"head": "HEAD",
-	"headCommit": "84f68b8345e20c539571495438de1f17d8b55653",
-	"generated": "2026-12-15T11:32:51.337Z",
+	"headCommit": "f273f9a0102112823e3aa67fbd2b3d61aa336b6c",
+	"generated": "2026-12-24T15:03:38.759Z",
 	"excluded": [
 		"bun.lock",
 		"fork-patches/"
@@ -126,7 +126,9 @@
 				"packages/coding-agent/test/cli/update-cli.test.ts",
 				"packages/coding-agent/test/event-controller-error-banner.test.ts",
 				"packages/coding-agent/test/model-discovery.test.ts",
+				"packages/coding-agent/test/modes/components/settings-search-selection.test.ts",
 				"packages/coding-agent/test/modes/controllers/event-controller-superseded-agent-end.test.ts",
+				"packages/coding-agent/test/selector-controller-settings-single.test.ts",
 				"packages/utils/src/postmortem.ts"
 			]
 		},

@@ -160,32 +160,32 @@ index 0000000..18cfbed
 +Neither removes your profile at `~/.omp`, which holds sessions, settings, and credentials. Delete it
 +separately if you want a clean slate.
 diff --git a/package.json b/package.json
-index 5ce1ac3..4f49df0 100644
+index e001657..b5ab47c 100644
 --- a/package.json
 +++ b/package.json
-@@ -20,11 +20,11 @@
- 			"@oh-my-pi/pi-agent-core": "19.6.1",
- 			"@oh-my-pi/pi-ai": "19.6.1",
- 			"@oh-my-pi/pi-catalog": "19.6.1",
--			"@oh-my-pi/pi-coding-agent": "19.6.1",
-+			"@oh-my-pi/pi-coding-agent": "19.6.1-fork.2",
- 			"@oh-my-pi/pi-mnemopi": "19.6.1",
- 			"@oh-my-pi/pi-natives": "19.6.1",
- 			"@oh-my-pi/pi-tui": "19.6.1",
--			"@oh-my-pi/pi-utils": "19.6.1",
-+			"@oh-my-pi/pi-utils": "19.6.1-fork.2",
- 			"@oh-my-pi/pi-wire": "19.6.1",
- 			"@oh-my-pi/snapcompact": "19.6.1",
+@@ -19,11 +19,11 @@
+ 			"@oh-my-pi/pi-agent-core": "19.8.14",
+ 			"@oh-my-pi/pi-ai": "19.8.14",
+ 			"@oh-my-pi/pi-catalog": "19.8.14",
+-			"@oh-my-pi/pi-coding-agent": "19.8.14",
++			"@oh-my-pi/pi-coding-agent": "19.8.14-fork.1",
+ 			"@oh-my-pi/pi-mnemopi": "19.8.14",
+ 			"@oh-my-pi/pi-natives": "19.8.14",
+ 			"@oh-my-pi/pi-tui": "19.8.14",
+-			"@oh-my-pi/pi-utils": "19.8.14",
++			"@oh-my-pi/pi-utils": "19.8.14-fork.1",
+ 			"@oh-my-pi/pi-wire": "19.8.14",
+ 			"@oh-my-pi/snapcompact": "19.8.14",
  			"@opentelemetry/api": "^1.10.0",
 diff --git a/packages/coding-agent/package.json b/packages/coding-agent/package.json
-index b0aa3d7..b23fc18 100644
+index bbd8c86..2206af3 100644
 --- a/packages/coding-agent/package.json
 +++ b/packages/coding-agent/package.json
 @@ -1,6 +1,6 @@
  {
  	"name": "@oh-my-pi/pi-coding-agent",
--	"version": "19.6.1",
-+	"version": "19.6.1-fork.2",
+-	"version": "19.8.14",
++	"version": "19.8.14-fork.1",
  	"description": "Coding agent CLI with read, bash, edit, write tools and session management",
  	"keywords": [
  		"agent",
@@ -330,7 +330,7 @@ index 0000000..b935289
 +	return release;
 +}
 diff --git a/packages/coding-agent/src/cli/update-cli.ts b/packages/coding-agent/src/cli/update-cli.ts
-index 1c16e04..c0b3cab 100644
+index 4c7a963..ae16b1c 100644
 --- a/packages/coding-agent/src/cli/update-cli.ts
 +++ b/packages/coding-agent/src/cli/update-cli.ts
 @@ -9,6 +9,7 @@ import * as os from "node:os";
@@ -339,9 +339,9 @@ index 1c16e04..c0b3cab 100644
  import {
 +	$env,
  	$which,
+ 	$whichAll,
  	APP_NAME,
- 	compareVersions,
-@@ -38,9 +39,11 @@ import {
+@@ -39,9 +40,11 @@ import {
  	BUILD_DOWNLOAD_TIMEOUT_MS,
  	type BuildAnswer,
  	type BuildPatch,
@@ -353,7 +353,7 @@ index 1c16e04..c0b3cab 100644
  	type UpdateChannel,
  } from "./build-service";
  import { isSourceCheckout, managedInstallName } from "./managed-install";
-@@ -51,6 +54,12 @@ import {
+@@ -52,6 +55,12 @@ import {
  	type NpmRegistryResolver,
  	npmRegistryPackageUrl,
  } from "./npm-registry";
@@ -366,15 +366,15 @@ index 1c16e04..c0b3cab 100644
  
  import { cfgUpdateChannel } from "../modes/settings";
  import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-@@ -61,6 +70,7 @@ const PACKAGE = "@oh-my-pi/pi-coding-agent";
- const HOMEBREW_FORMULA = "can1357/tap/omp";
+@@ -63,6 +72,7 @@ const HOMEBREW_FORMULA = "can1357/tap/omp";
  const MISE_TOOL = "github:can1357/oh-my-pi";
+ const MISE_SHORTHAND = "oh-my-pi";
  const NIX_STORE_DIR = "/nix/store";
 +const GITHUB_API = "https://api.github.com";
  const RELEASE_METADATA_TIMEOUT_MS = 30_000;
  const UPDATE_PROBE_TIMEOUT_MS = 10_000;
  
-@@ -967,7 +977,7 @@ async function pruneBunCacheAfterGlobalInstall(): Promise<BunInstallCachePruneRe
+@@ -1041,7 +1051,7 @@ async function pruneBunCacheAfterGlobalInstall(): Promise<BunInstallCachePruneRe
   * Resolve the path that `omp` maps to in the user's PATH.
   */
  function resolveOmpPath(): string | undefined {
@@ -383,7 +383,7 @@ index 1c16e04..c0b3cab 100644
  }
  
  /**
-@@ -2439,6 +2449,154 @@ async function runManagedUpdate(
+@@ -2516,6 +2526,154 @@ async function runManagedUpdate(
  	return { kind: "installed", version: installed };
  }
  
@@ -538,7 +538,7 @@ index 1c16e04..c0b3cab 100644
  /**
   * Run the update command.
   *
-@@ -2472,6 +2630,9 @@ export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutco
+@@ -2549,6 +2707,9 @@ export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutco
  		persistChannel: opts.channel !== undefined,
  		onProgress: opts.onProgress,
  	};
@@ -610,10 +610,10 @@ index 0000000..25c6094
 +	});
 +});
 diff --git a/packages/coding-agent/test/update-cli.test.ts b/packages/coding-agent/test/update-cli.test.ts
-index 264aabc..af88fc8 100644
+index 6e9337b..5f3b840 100644
 --- a/packages/coding-agent/test/update-cli.test.ts
 +++ b/packages/coding-agent/test/update-cli.test.ts
-@@ -138,6 +138,117 @@ describe("update command plugin dispatch", () => {
+@@ -143,6 +143,117 @@ describe("update command plugin dispatch", () => {
  	});
  });
  
@@ -732,14 +732,14 @@ index 264aabc..af88fc8 100644
  	// Regression: dropping `-canary.1` made a correct canary look like a stale launcher needing repair.
  	it.each([
 diff --git a/packages/utils/package.json b/packages/utils/package.json
-index f7d2900..ca70e69 100644
+index de80b8a..f67385d 100644
 --- a/packages/utils/package.json
 +++ b/packages/utils/package.json
 @@ -1,6 +1,6 @@
  {
  	"name": "@oh-my-pi/pi-utils",
--	"version": "19.6.1",
-+	"version": "19.6.1-fork.2",
+-	"version": "19.8.14",
++	"version": "19.8.14-fork.1",
  	"description": "Shared utilities for pi packages",
  	"keywords": [
  		"cli",
@@ -855,7 +855,7 @@ index 0000000..51ef339
 +	}, 30_000);
 +});
 diff --git a/scripts/ci-test-ts.ts b/scripts/ci-test-ts.ts
-index b9cc2b3..eb8e3be 100755
+index 1ca2baa..4035559 100755
 --- a/scripts/ci-test-ts.ts
 +++ b/scripts/ci-test-ts.ts
 @@ -30,12 +30,21 @@ interface TestCommand {
@@ -881,7 +881,7 @@ index b9cc2b3..eb8e3be 100755
  // `--only-failures` is Bun's output filter — it hides passing tests within each
  // chunk, keeping the log terse, and is the default here (CI and the root
  // `test:ts` aggregate append it). It does NOT skip tests or share any
-@@ -239,6 +248,24 @@ function shellQuote(value: string): string {
+@@ -235,6 +244,24 @@ function shellQuote(value: string): string {
  	return `'${value.replaceAll("'", `'\\''`)}'`;
  }
  
@@ -906,7 +906,7 @@ index b9cc2b3..eb8e3be 100755
  function workspaceTestCommand(pkg: string, parallel: number, options: { extraArgs?: string[] } = {}): TestCommand {
  	const { extraArgs = [] } = options;
  	return {
-@@ -534,17 +561,25 @@ function balancedChunks(testFiles: string[], chunkSize: number, weights: Map<str
+@@ -530,17 +557,25 @@ function balancedChunks(testFiles: string[], chunkSize: number, weights: Map<str
  	return chunks.sort((a, b) => b.seconds - a.seconds);
  }
  
@@ -935,7 +935,7 @@ index b9cc2b3..eb8e3be 100755
  		const chunkLabel = chunks.length > 1 ? ` chunk ${index + 1}/${chunks.length}` : "";
  		return {
  			label: `packages/coding-agent (${plan.label}; ${testFiles.length} files; parallel=${plan.parallel}${chunkLabel}; ${chunk.files.length} files)`,
-@@ -554,14 +589,18 @@ async function codingAgentTestCommands(bucket: CodingAgentBucket): Promise<TestC
+@@ -550,14 +585,18 @@ async function codingAgentTestCommands(bucket: CodingAgentBucket): Promise<TestC
  			estimatedSeconds: chunk.seconds === undefined ? undefined : roundSeconds(chunk.seconds),
  		};
  	});
@@ -957,7 +957,7 @@ index b9cc2b3..eb8e3be 100755
  		case "coding-agent-singleton":
  			return await codingAgentTestCommands("singleton");
  		case "coding-agent-ui":
-@@ -571,36 +610,40 @@ async function commandsForMode(mode: Mode): Promise<TestCommand[]> {
+@@ -567,35 +606,39 @@ async function commandsForMode(mode: Mode): Promise<TestCommand[]> {
  		case "coding-agent-native":
  			return await codingAgentTestCommands("native");
  		case "coding-agent-heavy":
@@ -986,7 +986,7 @@ index b9cc2b3..eb8e3be 100755
 +			);
  		// `local-ts` is the full local TypeScript run that root `bun run test:ts`
  		// drives: every package the old `--workspaces` fan-out covered (the CI
- 		// `all` set plus robomp-web, which CI omits), routed through
+ 		// `all` set), routed through
  		// this one quiet runner so the whole suite shares one progress stream and
  		// one failure report.
  		case "local-ts":
@@ -994,7 +994,6 @@ index b9cc2b3..eb8e3be 100755
 -				...fastWorkspacePackages.map(pkg => workspaceTestCommand(pkg, 8, { extraArgs: onlyFailuresArgs })),
 -				...nativeAndIntegrationPackages.map(pkg => workspaceTestCommand(pkg, 4, { extraArgs: onlyFailuresArgs })),
 -				projectToolTestCommand,
--				...localOnlyWorkspacePackages.map(pkg => workspaceTestCommand(pkg, 4, { extraArgs: onlyFailuresArgs })),
 -				...(await commandsForMode("coding-agent-heavy")),
 -			];
 +			return mergeTestPlans(
@@ -1004,7 +1003,6 @@ index b9cc2b3..eb8e3be 100755
 +						workspaceTestCommand(pkg, 4, { extraArgs: onlyFailuresArgs }),
 +					),
 +					projectToolTestCommand,
-+					...localOnlyWorkspacePackages.map(pkg => workspaceTestCommand(pkg, 4, { extraArgs: onlyFailuresArgs })),
 +				]),
 +				await commandsForMode("coding-agent-heavy"),
 +			);
@@ -1017,7 +1015,7 @@ index b9cc2b3..eb8e3be 100755
  	}
  }
  
-@@ -1338,7 +1381,14 @@ if (!(requestedMode in validModes)) {
+@@ -1335,7 +1378,14 @@ if (!(requestedMode in validModes)) {
  	throw new Error(`Unknown mode ${shellQuote(requestedMode)}. Expected one of: ${Object.keys(validModes).join(", ")}`);
  }
  

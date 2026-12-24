@@ -112,7 +112,7 @@ index b83bdcf..39a0d87 100644
  			const trimmed = truncateToWidth(line, columns - 1);
  			stream.write(`\r${trimmed.padEnd(lastWidth)}`);
 diff --git a/packages/coding-agent/src/cli/usage-cli.ts b/packages/coding-agent/src/cli/usage-cli.ts
-index 21be79c..e1da4aa 100644
+index 130ab4d..c394ec5 100644
 --- a/packages/coding-agent/src/cli/usage-cli.ts
 +++ b/packages/coding-agent/src/cli/usage-cli.ts
 @@ -63,7 +63,11 @@ import {
@@ -127,8 +127,8 @@ index 21be79c..e1da4aa 100644
 +} from "../slash-commands/helpers/active-oauth-account";
  import {
  	describeRedeemOutcome,
- 	formatResetProviderName,
-@@ -341,6 +345,11 @@ function reportAccountLabel(report: UsageReport, index: number): string {
+ 	formatResetUsageAccountLine,
+@@ -344,6 +348,11 @@ function reportAccountLabel(report: UsageReport, index: number): string {
  	return `account ${index + 1}`;
  }
  
@@ -140,7 +140,7 @@ index 21be79c..e1da4aa 100644
  /** Bold identity plus the dim same-email qualifier and plan the main view shows. */
  function formatQualifiedIdentity(
  	report: UsageReport,
-@@ -362,13 +371,15 @@ function formatReportIdentity(
+@@ -365,13 +374,15 @@ function formatReportIdentity(
  ): string {
  	const label = reportAccountLabel(report, index);
  	if (report.provider === "openai-codex") return formatQualifiedIdentity(report, peers, label, redaction);
@@ -159,7 +159,7 @@ index 21be79c..e1da4aa 100644
  	return identity;
  }
  
-@@ -418,7 +429,7 @@ function formatAccountHeader(
+@@ -421,7 +432,7 @@ function formatAccountHeader(
  
  function formatLimitLine(limit: UsageLimit, labelWidth: number, nowMs: number): string[] {
  	const color = isCriticalAllowance(limit) ? chalk.red : STATUS_COLOR[resolveStatus(limit)];
@@ -168,7 +168,7 @@ index 21be79c..e1da4aa 100644
  	const padded = title.padEnd(labelWidth);
  	const details: string[] = [describeAmount(limit)];
  	const resetsAt = limit.window?.resetsAt;
-@@ -428,7 +439,7 @@ function formatLimitLine(limit: UsageLimit, labelWidth: number, nowMs: number):
+@@ -431,7 +442,7 @@ function formatLimitLine(limit: UsageLimit, labelWidth: number, nowMs: number):
  	const lines = [`      ${color("●")} ${padded}  ${renderBar(limit, color)}  ${chalk.dim(details.join(" · "))}`];
  	for (const line of formatModelShares(limit)) lines.push(`        ${chalk.dim(line)}`);
  	if (limit.notes && limit.notes.length > 0) {
@@ -177,7 +177,7 @@ index 21be79c..e1da4aa 100644
  	}
  	return lines;
  }
-@@ -480,7 +491,7 @@ function collectProviderLimitTemplates(
+@@ -483,7 +494,7 @@ function collectProviderLimitTemplates(
  				insertAt = existing + 1;
  				continue;
  			}
@@ -186,7 +186,7 @@ index 21be79c..e1da4aa 100644
  			insertAt++;
  		}
  	}
-@@ -641,8 +652,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
+@@ -644,8 +655,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
  	if (summary.type !== "oauth") return false;
  	if (/^(replaced by|deleted by user)/i.test(summary.cause)) return false;
  
@@ -202,7 +202,7 @@ index 21be79c..e1da4aa 100644
  	const summaryEmail = summary.email?.toLowerCase();
  	const summaryAccountId = summary.accountId?.toLowerCase();
  	const summaryOrgId = summary.orgId?.toLowerCase();
-@@ -666,10 +682,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
+@@ -669,10 +685,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
  		if (summaryEmail && accountEmail && summaryEmail === accountEmail) return true;
  		if (summaryAccountId && accountAccountId && summaryAccountId === accountAccountId) return true;
  
@@ -219,7 +219,7 @@ index 21be79c..e1da4aa 100644
  	});
  
  	return !matchesActive;
-@@ -909,6 +928,7 @@ export function formatUsageBreakdown(
+@@ -920,6 +939,7 @@ export function formatUsageBreakdown(
  	disabled: DisabledCredentialSummary[] = [],
  	policyOptions?: UsagePolicyDiagnosticsOptions,
  	resetOptions?: UsageResetExpiryOptions,
@@ -227,9 +227,9 @@ index 21be79c..e1da4aa 100644
  ): string {
  	const displayReports = collapseSharedUsageReports(reports);
  	const reportsByProvider = new Map<string, UsageReport[]>();
-@@ -956,10 +976,12 @@ export function formatUsageBreakdown(
+@@ -967,10 +987,12 @@ export function formatUsageBreakdown(
  		lines.push(
- 			`${chalk.bold.cyan(formatProviderName(provider))} ${chalk.dim(`— ${accountCount} ${accountCount === 1 ? "account" : "accounts"}`)}`,
+ 			`${chalk.bold.cyan(providerDisplayName(provider))} ${chalk.dim(`— ${accountCount} ${accountCount === 1 ? "account" : "accounts"}`)}`,
  		);
 +		const defaultAccountLabel = defaultAccounts?.get(provider);
 +		if (defaultAccountLabel)
@@ -242,7 +242,7 @@ index 21be79c..e1da4aa 100644
  
  		const limitRowKey = createLimitRowKey(providerReports);
  		const providerLimitTemplates = collectProviderLimitTemplates(providerReports, limitRowKey);
-@@ -967,7 +989,7 @@ export function formatUsageBreakdown(
+@@ -978,7 +1000,7 @@ export function formatUsageBreakdown(
  		const labelWidth = Math.max(
  			0,
  			...providerLimitTemplates.map(template => template.title.length),
@@ -251,7 +251,7 @@ index 21be79c..e1da4aa 100644
  		);
  
  		providerReports.forEach((report, index) => {
-@@ -1916,8 +1938,36 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
+@@ -1962,8 +1984,36 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
  			settings,
  			accounts: provider => authStorage.oauth.accounts(provider),
  		};
@@ -290,7 +290,7 @@ index 21be79c..e1da4aa 100644
  		if (orgPolicyRejectedAccounts.length > 0) {
  			sections.push(formatOrgPolicyRejections(orgPolicyRejectedAccounts, nowMs, redaction));
 diff --git a/packages/coding-agent/src/slash-commands/helpers/usage-report.ts b/packages/coding-agent/src/slash-commands/helpers/usage-report.ts
-index fc47697..2ddac6f 100644
+index ce3ade2..a9ed923 100644
 --- a/packages/coding-agent/src/slash-commands/helpers/usage-report.ts
 +++ b/packages/coding-agent/src/slash-commands/helpers/usage-report.ts
 @@ -12,7 +12,11 @@ import {
@@ -303,10 +303,10 @@ index fc47697..2ddac6f 100644
 +	formatCodexUsageReportLabel,
 +	reportMatchesActiveAccount,
 +} from "./active-oauth-account";
- import { formatCoarseDuration, formatProviderName, renderAsciiBar } from "../../modes/view-model/chrome/format";
+ import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+ import { formatCoarseDuration, renderAsciiBar } from "../../modes/view-model/chrome/format";
  import { oneLine } from "./reset-usage";
- import { formatRemainingOnlyTotal } from "./usage-amounts";
-@@ -113,6 +117,7 @@ function renderUsageReports(
+@@ -114,6 +118,7 @@ function renderUsageReports(
  	reports: UsageReport[],
  	nowMs: number,
  	resolveActiveAccount?: (provider: string) => OAuthAccountIdentity | undefined,
@@ -314,7 +314,7 @@ index fc47697..2ddac6f 100644
  	usageModelSelectors: readonly string[] = [],
  ): string {
  	const displayReports = collapseSharedUsageReports(reports);
-@@ -127,6 +132,10 @@ function renderUsageReports(
+@@ -128,6 +133,10 @@ function renderUsageReports(
  			lines.push("  Models with usage data", ...reportingModels.map(selector => `    ${sanitizeText(selector)}`));
  		}
  		const activeAccount = resolveActiveAccount?.(provider);
@@ -325,7 +325,7 @@ index fc47697..2ddac6f 100644
  		// Provider-wide disclaimers render once per provider, not per limit.
  		for (const note of new Set(providerReports.flatMap(report => report.notes ?? []))) {
  			lines.push(`  ${oneLineNote(note)}`);
-@@ -194,6 +203,9 @@ export async function buildUsageReportText(runtime: SlashCommandRuntime): Promis
+@@ -195,6 +204,9 @@ export async function buildUsageReportText(runtime: SlashCommandRuntime): Promis
  				reports,
  				Date.now(),
  				providerId => (providerId === currentProvider ? activeAccount : undefined),
@@ -336,10 +336,10 @@ index fc47697..2ddac6f 100644
  			);
  			const text = unavailable ? `${report}\n\n${unavailable}` : report;
 diff --git a/packages/coding-agent/test/usage-cli.test.ts b/packages/coding-agent/test/usage-cli.test.ts
-index fa850b5..40f98eb 100644
+index 6e363f4..6f14560 100644
 --- a/packages/coding-agent/test/usage-cli.test.ts
 +++ b/packages/coding-agent/test/usage-cli.test.ts
-@@ -729,6 +729,33 @@ describe("formatUsageBreakdown", () => {
+@@ -734,6 +734,33 @@ describe("formatUsageBreakdown", () => {
  		expect(actionableDisables(devinDisabled, [{ provider: "devin", type: "oauth" }])).toEqual(devinDisabled);
  	});
  
@@ -374,10 +374,10 @@ index fa850b5..40f98eb 100644
  		const disabled = [tombstone(50, "oauth refresh failed: token endpoint said no", { email: "last@example.test" })];
  		const text = breakdown([], [], { disabled });
 diff --git a/packages/stats/CHANGELOG.md b/packages/stats/CHANGELOG.md
-index dc841ce..638090f 100644
+index 9b8552e..aebb010 100644
 --- a/packages/stats/CHANGELOG.md
 +++ b/packages/stats/CHANGELOG.md
-@@ -266,6 +266,13 @@
+@@ -284,6 +284,13 @@
  - Fixed requests whose timestamp could not be recovered being reported as free usage: they now count as unpriced (`N/A`) rather than `$0`, in both the aggregates and the per-request list, and an existing database re-parses its sessions once so rows stored before this change are repaired.
  - Fixed the trace summary showing `$0` instead of `N/A` for legacy scheduled requests that omit their token total: the total is derived from the token buckets before classifying unpriced usage.
  
@@ -748,7 +748,7 @@ index 6b1abb9..85d2395 100644
  		}
  		if (reconcile) {
 diff --git a/packages/stats/src/index.ts b/packages/stats/src/index.ts
-index fd7be35..1e244fe 100755
+index a251e97..e65d79d 100755
 --- a/packages/stats/src/index.ts
 +++ b/packages/stats/src/index.ts
 @@ -1,7 +1,7 @@
@@ -759,8 +759,8 @@ index fd7be35..1e244fe 100755
 +import { formatBytes, formatDuration, formatNumber, formatPercent, normalizePremiumRequests } from "@oh-my-pi/pi-utils";
  import chalk from "@oh-my-pi/pi-utils/chalk";
  import { formatErrorRate } from "./client/data/formatters";
- import { getDashboardStats, getTotalMessageCount, syncAllSessions } from "./aggregator";
-@@ -199,7 +199,11 @@ Examples:
+ import { sumConversationTokens } from "./client/data/view-models";
+@@ -200,7 +200,11 @@ Examples:
  				const idx = event.sessionFile.indexOf(marker);
  				const short = idx >= 0 ? event.sessionFile.slice(idx + marker.length) : event.sessionFile;
  				const pct = ((event.current / event.total) * 100).toFixed(0).padStart(3, " ");
@@ -774,7 +774,7 @@ index fd7be35..1e244fe 100755
  				const clipped = line.length > columns - 1 ? `${line.slice(0, columns - 2)}\u2026` : line;
  				process.stderr.write(`\r${clipped.padEnd(lastWidth)}`);
 diff --git a/packages/stats/src/parser.ts b/packages/stats/src/parser.ts
-index e71c793..36a55cc 100644
+index 153307a..3af27da 100644
 --- a/packages/stats/src/parser.ts
 +++ b/packages/stats/src/parser.ts
 @@ -14,7 +14,7 @@ import {
@@ -935,7 +935,7 @@ index e71c793..36a55cc 100644
  	return entries;
  }
  
-@@ -656,27 +738,39 @@ class ReplyTracker {
+@@ -659,27 +741,39 @@ class ReplyTracker {
  	}
  }
  
@@ -992,7 +992,7 @@ index e71c793..36a55cc 100644
  
  /**
   * The last entry of a reset fork's inherited prefix: the header's `SessionHeader.inheritedThroughEntryId`,
-@@ -689,27 +783,81 @@ const INHERITED_THROUGH_BYTES = new TextEncoder().encode("inheritedThroughEntryI
+@@ -692,27 +786,81 @@ const INHERITED_THROUGH_BYTES = new TextEncoder().encode("inheritedThroughEntryI
   * prefix then fails open, as coding-agent's `inheritedMarkerWithin` does, instead of suppressing every row
   * of the session. Session files are written atomically, so a full read holds the marked entry if it exists.
   */
@@ -1080,7 +1080,7 @@ index e71c793..36a55cc 100644
  	});
  	if (marker === undefined) return legacy;
  	return markerFound ? marker : undefined;
-@@ -724,27 +872,26 @@ export interface ResetForkHeader {
+@@ -727,27 +875,26 @@ export interface ResetForkHeader {
  
  /**
   * Read `sessionPath`'s header identity and whether the file can hold a reset fork's inherited prefix
@@ -1116,7 +1116,7 @@ index e71c793..36a55cc 100644
  		}
  		return { id, parentSession, resetFork };
  	} catch {
-@@ -753,20 +900,25 @@ export async function readResetFork(sessionPath: string): Promise<ResetForkHeade
+@@ -756,20 +903,25 @@ export async function readResetFork(sessionPath: string): Promise<ResetForkHeade
  }
  
  /**
@@ -1145,7 +1145,7 @@ index e71c793..36a55cc 100644
  	/** Whether `entry` lies at or before the end of the inherited prefix. */
  	visit(entry: SessionEntry): boolean {
  		if (this.#through === undefined || entry.type === "session") return false;
-@@ -774,6 +926,46 @@ class InheritedPrefix {
+@@ -777,6 +929,46 @@ class InheritedPrefix {
  		return true;
  	}
  }
@@ -1192,7 +1192,7 @@ index e71c793..36a55cc 100644
  export interface SessionParserState {
  	version: 1;
  	offset: number;
-@@ -789,6 +981,31 @@ export interface SessionParserState {
+@@ -792,6 +984,31 @@ export interface SessionParserState {
  	spotlight?: SpotlightParserState;
  	/** Absent in cursors persisted before replies were tracked; such a cursor is rebuilt from the transcript prefix. */
  	pendingReplies?: Record<string, string>;
@@ -1224,7 +1224,7 @@ index e71c793..36a55cc 100644
  }
  
  export interface ParseSessionResult {
-@@ -801,23 +1018,28 @@ export interface ParseSessionResult {
+@@ -804,23 +1021,28 @@ export interface ParseSessionResult {
  	snapcompactCompactions: SnapcompactCompactionStats[];
  	spotlight: SpotlightParseRows;
  	newOffset: number;
@@ -1264,7 +1264,7 @@ index e71c793..36a55cc 100644
  }
  
  /**
-@@ -829,20 +1051,36 @@ export function matchesSessionFile(state: SessionParserState, info: nodeFs.Stats
+@@ -832,20 +1054,36 @@ export function matchesSessionFile(state: SessionParserState, info: nodeFs.Stats
  	return state.ino === info.ino && state.birthtimeMs === info.birthtimeMs;
  }
  
@@ -1312,7 +1312,7 @@ index e71c793..36a55cc 100644
  	const folder = extractFolderFromPath(sessionPath);
  	const agentType = classifyAgentType(sessionPath);
  	const stats: MessageStatsInput[] = [];
-@@ -854,6 +1092,8 @@ export async function parseSessionFile(
+@@ -857,6 +1095,8 @@ export async function parseSessionFile(
  	const snapcompactCompactions: SnapcompactCompactionStats[] = [];
  	// First call per id: the row `INSERT OR IGNORE` keeps, so it can be written with its result.
  	const callsById = new Map<string, ToolCallStats>();
@@ -1321,7 +1321,7 @@ index e71c793..36a55cc 100644
  	let spotlight = new SpotlightCollector(sessionPath, folder, emptySpotlightState());
  	let replies = new ReplyTracker();
  	let inherited = new InheritedPrefix();
-@@ -865,7 +1105,7 @@ export async function parseSessionFile(
+@@ -868,7 +1108,7 @@ export async function parseSessionFile(
  		const inheritedCall = inherited.visit(entry);
  		spotlight.visit(entry, inheritedCall);
  		if (isServiceTierChange(entry)) {
@@ -1330,7 +1330,7 @@ index e71c793..36a55cc 100644
  			return;
  		}
  		const compaction = extractSnapcompactCompaction(sessionPath, folder, entry);
-@@ -917,7 +1157,7 @@ export async function parseSessionFile(
+@@ -920,7 +1160,7 @@ export async function parseSessionFile(
  		if (isAssistantMessage(entry)) {
  			const msgStats = inheritedCall
  				? null
@@ -1339,7 +1339,7 @@ index e71c793..36a55cc 100644
  			if (msgStats) stats.push(msgStats);
  			// The copied calls are the parent's too, joined to its request rows by entry id.
  			if (inheritedCall) return;
-@@ -939,49 +1179,100 @@ export async function parseSessionFile(
+@@ -942,49 +1182,100 @@ export async function parseSessionFile(
  	};
  
  	try {
@@ -1477,7 +1477,7 @@ index e71c793..36a55cc 100644
  	} catch (err) {
  		if (isEnoent(err))
  			return {
-@@ -994,36 +1285,11 @@ export async function parseSessionFile(
+@@ -997,36 +1288,11 @@ export async function parseSessionFile(
  				snapcompactCompactions: [],
  				spotlight: emptySpotlightRows(),
  				newOffset: fromOffset,
@@ -1516,7 +1516,7 @@ index e71c793..36a55cc 100644
  }
  
  /**
-@@ -1122,19 +1388,24 @@ export async function listAllSessionFiles(): Promise<string[]> {
+@@ -1125,19 +1391,24 @@ export async function listAllSessionFiles(): Promise<string[]> {
  }
  
  /**
@@ -1772,7 +1772,7 @@ index b194025..4cbb81a 100644
 +	});
  });
 diff --git a/packages/stats/test/reply-links.test.ts b/packages/stats/test/reply-links.test.ts
-index 2da47ba..4ad08e1 100644
+index 27072ea..55a186b 100644
 --- a/packages/stats/test/reply-links.test.ts
 +++ b/packages/stats/test/reply-links.test.ts
 @@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
@@ -1791,10 +1791,10 @@ index 2da47ba..4ad08e1 100644
 +		const file = await writeSession("chunked", [
 +			user("u1", null),
 +			notice("n1", "u1"),
-+			digest("d1", "n1"),
++			committedHead("d1", "n1"),
 +			assistant("a1", "d1"),
 +			user("u2", "a1"),
-+			digest("d2", "u2"),
++			committedHead("d2", "u2"),
 +			assistant("a2", "d2"),
 +		]);
 +		const expected = [

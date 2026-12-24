@@ -1032,7 +1032,7 @@ index 0000000..1bd43b6
 +	);
 +});
 diff --git a/packages/ai/test/auth-storage-codex-selection.test.ts b/packages/ai/test/auth-storage-codex-selection.test.ts
-index 51facf3..904c282 100644
+index 51facf3..e624a86 100644
 --- a/packages/ai/test/auth-storage-codex-selection.test.ts
 +++ b/packages/ai/test/auth-storage-codex-selection.test.ts
 @@ -12,6 +12,7 @@ import {
@@ -1079,7 +1079,7 @@ index 51facf3..904c282 100644
 +				credentialId: paidRow.id,
 +				credentialType: "oauth",
 +				source: "oauth",
-+				oauthIdentity: { orgId: undefined, region: undefined, inferenceRegion: undefined },
++				oauthIdentity: { accountId: "acct-paid" },
 +			},
 +		});
 +	});
@@ -1465,7 +1465,7 @@ index 6b570d0..089356c 100644
  		await seed(["cached-A", "cached-B", "cached-C"], PROVIDER, access => ({ accountId: access }));
 diff --git a/packages/ai/test/auth-storage-selection-policy.test.ts b/packages/ai/test/auth-storage-selection-policy.test.ts
 new file mode 100644
-index 0000000..673dce9
+index 0000000..a3eff9b
 --- /dev/null
 +++ b/packages/ai/test/auth-storage-selection-policy.test.ts
 @@ -0,0 +1,610 @@
@@ -1622,7 +1622,7 @@ index 0000000..673dce9
 +				credentialId: oauthB,
 +				credentialType: "oauth",
 +				source: "oauth",
-+				oauthIdentity: { orgId: undefined, region: undefined, inferenceRegion: undefined },
++				oauthIdentity: { accountId: "account-oauth-b" },
 +			},
 +		});
 +
@@ -2542,10 +2542,10 @@ index eb64b2e..131cd78 100644
  	OAuthAccountSummary,
  	OAuthCredential,
 diff --git a/packages/coding-agent/src/session/session-advisors.ts b/packages/coding-agent/src/session/session-advisors.ts
-index dd222a9..8a79917 100644
+index 92a075f..13ccaf1 100644
 --- a/packages/coding-agent/src/session/session-advisors.ts
 +++ b/packages/coding-agent/src/session/session-advisors.ts
-@@ -618,6 +618,18 @@ export interface AdvisorStatusOverviewEntry {
+@@ -637,6 +637,18 @@ export interface AdvisorStatusOverviewEntry {
  	isPaused: boolean;
  }
  
@@ -2564,7 +2564,7 @@ index dd222a9..8a79917 100644
  /** Owns advisor runtimes, delivery policy, context maintenance, and status reporting. */
  export class SessionAdvisors {
  	readonly #host: SessionAdvisorsHost;
-@@ -3279,6 +3291,27 @@ export class SessionAdvisors {
+@@ -3357,6 +3369,27 @@ export class SessionAdvisors {
  		return { configured: this.#advisorEnabled, advisors };
  	}
  

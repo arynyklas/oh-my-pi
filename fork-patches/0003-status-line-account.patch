@@ -32,10 +32,10 @@ index 285bd0e..6044fbb 100644
  					label: "provider prefix",
  					options: { model: { showProvider: true } },
 diff --git a/packages/coding-agent/src/modes/interactive/status-line.ts b/packages/coding-agent/src/modes/interactive/status-line.ts
-index a57df0d..bd1655c 100644
+index e6a0a3d..c99da35 100644
 --- a/packages/coding-agent/src/modes/interactive/status-line.ts
 +++ b/packages/coding-agent/src/modes/interactive/status-line.ts
-@@ -725,6 +725,10 @@ export class SessionStatusLine implements StatusLineModel {
+@@ -726,6 +726,10 @@ export class SessionStatusLine implements StatusLineModel {
  		const collab = this.#collab();
  		const autoCompact = this.#autoCompact();
  
@@ -46,7 +46,7 @@ index a57df0d..bd1655c 100644
  		const advisorOverview = session.getAdvisorStatusOverview?.();
  		const advisorStatuses = advisorOverview?.configured ? advisorOverview.advisors.map(a => a.status) : [];
  		const advisorCost = session.getAdvisorCost();
-@@ -757,6 +761,7 @@ export class SessionStatusLine implements StatusLineModel {
+@@ -758,6 +762,7 @@ export class SessionStatusLine implements StatusLineModel {
  				? { autoResolvedLevel: session.autoResolvedThinkingLevel() }
  				: {}),
  			...(fastTier ? { fastTier } : {}),
@@ -201,7 +201,7 @@ index 9de3f7e..5e7b598 100644
  export interface StatusResetExpiry {
  	/** `soon`: within 7 days; `imminent`: within 24 hours. */
 diff --git a/packages/coding-agent/src/ui/status/facts.ts b/packages/coding-agent/src/ui/status/facts.ts
-index 6c4d80a..12bae93 100644
+index 027b0ec..6f6b8a6 100644
 --- a/packages/coding-agent/src/ui/status/facts.ts
 +++ b/packages/coding-agent/src/ui/status/facts.ts
 @@ -6,7 +6,7 @@
@@ -213,7 +213,7 @@ index 6c4d80a..12bae93 100644
  import type { JobWidgetView } from "../../tools/details/job-widget";
  import type { LoopConditionConfig, LoopLimitRuntime } from "../../modes/view-model/status-line/loop";
  import type { PromptCacheStatus, SessionTreePosition } from "../../modes/view-model/status-line/host";
-@@ -124,6 +124,8 @@ export interface StatusFacts {
+@@ -125,6 +125,8 @@ export interface StatusFacts {
  	/** Anthropic usage-limit stage label (wrap-up allowance, low priority). */
  	readonly slowModeLabel?: string;
  	readonly advisor?: StatusAdvisor;
@@ -223,10 +223,10 @@ index 6c4d80a..12bae93 100644
  	readonly sessionName?: string;
  	readonly sessionId?: string;
 diff --git a/packages/coding-agent/src/ui/status/segments.ts b/packages/coding-agent/src/ui/status/segments.ts
-index f778fa4..66d7450 100644
+index c9b8b9d..1377266 100644
 --- a/packages/coding-agent/src/ui/status/segments.ts
 +++ b/packages/coding-agent/src/ui/status/segments.ts
-@@ -13,6 +13,7 @@ import type { StatusLineSegmentId } from "../../config/status-line-schema";
+@@ -15,6 +15,7 @@ import type { StatusLineSegmentId } from "../../config/status-line-schema";
  import { STATUS_LINE_PRESETS } from "../../modes/view-model/status-line/presets";
  import type { StatusLineSegmentOptions, StatusLineSettings } from "../../modes/view-model/status-line/types";
  import { sanitizeStatusText } from "../../modes/view-model/chrome/shared";
@@ -234,7 +234,7 @@ index f778fa4..66d7450 100644
  import { truncateToWidth } from "../../utils/text-width";
  import type { SessionSpend } from "../../session/session-entries";
  import { sessionSpend, spendSinceFork } from "../../session/session-spend";
-@@ -44,12 +45,19 @@ export function effectiveStatusSettings(settings: StatusLineSettings): Effective
+@@ -47,12 +48,19 @@ export function effectiveStatusSettings(settings: StatusLineSettings): Effective
  	for (const source of [preset.segmentOptions, settings.segmentOptions] as Record<string, object>[]) {
  		for (const id in source) options[id] = { ...options[id], ...source[id] };
  	}
@@ -255,7 +255,7 @@ index f778fa4..66d7450 100644
  	};
  }
  
-@@ -146,6 +154,43 @@ function modelLabel(facts: StatusFacts, options: StatusLineSegmentOptions["model
+@@ -153,6 +161,43 @@ function modelLabel(facts: StatusFacts, options: StatusLineSegmentOptions["model
  }
  
  const ADVISOR_COLORS = { error: "error", quota_exhausted: "warning", running: "success", idle: "dim" } as const;
@@ -297,9 +297,9 @@ index f778fa4..66d7450 100644
 +	}
 +}
  
- function piSeg(input: SegInput): SegView {
- 	const { facts } = input;
-@@ -214,6 +259,7 @@ function modelSeg(input: SegInput): SegView {
+ /**
+  * The draft's mode in its color, in the brand's place: a shell's language icon (dimmed for a `!!` or
+@@ -247,6 +292,7 @@ function modelSeg(input: SegInput): SegView {
  	} else pieces.push({ icon: "model", s: look });
  	pieces.push({ t: name, s: look });
  	const spans: TspSpan[] = [span(name, native)];
@@ -498,10 +498,10 @@ index 0000000..0517eaa
 +	});
 +});
 diff --git a/packages/tui/src/theme/data/symbols.json b/packages/tui/src/theme/data/symbols.json
-index d4ad46c..31b02a4 100644
+index 3446269..037f9db 100644
 --- a/packages/tui/src/theme/data/symbols.json
 +++ b/packages/tui/src/theme/data/symbols.json
-@@ -85,6 +85,8 @@
+@@ -87,6 +87,8 @@
  			"icon.subscription": "(sub)",
  			"icon.advisor": "👁",
  			"icon.advisorClosed": "🙈",
@@ -510,7 +510,7 @@ index d4ad46c..31b02a4 100644
  			"icon.time": "⏱",
  			"icon.omp": "π",
  			"icon.ghost": "👻",
-@@ -404,6 +406,8 @@
+@@ -417,6 +419,8 @@
  			"icon.subscription": "󰙺",
  			"icon.advisor": "",
  			"icon.advisorClosed": "",
@@ -519,7 +519,7 @@ index d4ad46c..31b02a4 100644
  			"icon.time": "",
  			"icon.omp": "󰵗",
  			"icon.ghost": "󰊠",
-@@ -732,6 +736,8 @@
+@@ -756,6 +760,8 @@
  			"icon.subscription": "(sub)",
  			"icon.advisor": "(adv)",
  			"icon.advisorClosed": "(adv)",
