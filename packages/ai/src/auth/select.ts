@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { isSqliteBusyError, logger } from "@oh-my-pi/pi-utils";
 import * as AIError from "../error";
 import { getOAuthApiKey, getOAuthProvider } from "../registry/oauth";
 import type { Provider } from "../types";
@@ -840,7 +840,7 @@ export class CredentialSelector {
 		sessionId?: string,
 		options?: AuthApiKeyOptions,
 	): Promise<OAuthResolutionResult | undefined> {
-		await this.#deps.pool.adoptExternalChanges();
+		await this.#deps.pool.adoptExternalChanges(provider);
 		return this.resolveOAuthMode(provider, sessionId, options, { kind: "default" });
 	}
 
@@ -1106,20 +1106,22 @@ export class CredentialSelector {
 		// classified auth failures and keep resolving to undefined.
 		let transientRefreshFailure: unknown;
 		const recordTransientRefreshFailure = (error: unknown): void => {
-			if (AIError.retriable(AIError.classify(error))) transientRefreshFailure = error;
+			if (isSqliteBusyError(error) || AIError.retriable(AIError.classify(error))) transientRefreshFailure = error;
 		};
 
-		// Ranking awaits usage reads before preflight rebinds `selection.index`.
-		// Remember the snapshot id so a block read finds the same account either way.
+		// Ranking and preflight await, and a row leaving the pool meanwhile moves the
+		// ones after it. Remember the snapshot id so each selection keeps its account.
 		const selectionIds = new Map<OAuthSelection, number>();
 		for (const candidate of candidates) {
 			const credentialId = credentialIds[candidate.selection.index];
 			if (credentialId !== undefined) selectionIds.set(candidate.selection, credentialId);
 		}
-		const blockedNow = (selection: OAuthSelection): boolean => {
+		const currentIndex = (selection: OAuthSelection): number => {
 			const credentialId = selectionIds.get(selection);
-			if (credentialId === undefined) return true;
-			const index = this.#credentialIndexById(provider, credentialId, selection.index);
+			return credentialId === undefined ? -1 : this.#credentialIndexById(provider, credentialId, selection.index);
+		};
+		const blockedNow = (selection: OAuthSelection): boolean => {
+			const index = currentIndex(selection);
 			return index === -1 || this.#deps.blocks.isBlocked(provider, providerKey, index, blockScopes);
 		};
 		const sessionPreferredCandidate = candidates.findIndex(
@@ -1268,13 +1270,7 @@ export class CredentialSelector {
 						return;
 					}
 					candidate.selection.credential = updated;
-					if (credentialId !== undefined) {
-						const idx = this.#deps.pool.replaceById(provider, credentialId, updated);
-						if (idx !== -1) candidate.selection.index = idx;
-					} else {
-						const rowId = this.#credentialIdAt(provider, candidate.selection.index);
-						if (rowId !== undefined) this.#deps.pool.replaceById(provider, rowId, updated);
-					}
+					this.#saveRefreshedSelection(provider, candidate.selection, credentialId, updated);
 				} catch (error) {
 					// A failed preflight already exercised the provider refresh path.
 					// Do not replay the same refresh token in the final candidate pass.
@@ -1317,7 +1313,7 @@ export class CredentialSelector {
 						}
 					} else if (!isAbandonedRefresh(error)) {
 						recordTransientRefreshFailure(error);
-						this.#blockFailedRefresh(provider, providerKey, credentialId);
+						this.#blockFailedRefresh(provider, providerKey, credentialId, error);
 					}
 					preflightFailures.add(candidate);
 				}
@@ -1347,16 +1343,14 @@ export class CredentialSelector {
 		const enforcePlanRequirement =
 			hasPlanRequirement && candidates.some(candidate => planGate?.(candidate.usage) === true);
 		if (mode.kind === "target") {
-			candidates = candidates.filter(
-				candidate => this.#credentialIdAt(provider, candidate.selection.index) === mode.credentialId,
-			);
+			candidates = candidates.filter(candidate => selectionIds.get(candidate.selection) === mode.credentialId);
 		} else if (mode.kind === "live-usage") {
 			// Least-used rotation only trusts what a fresh report vouched for: a
 			// row with no usage data or a spent meter must not serve this pass.
 			candidates = candidates.filter(candidate => {
-				const credentialId = this.#credentialIdAt(provider, candidate.selection.index);
-				if (credentialId === undefined) return false;
-				if (this.#deps.blocks.isBlocked(provider, providerKey, candidate.selection.index, blockScope)) return false;
+				const index = currentIndex(candidate.selection);
+				if (index === -1) return false;
+				if (this.#deps.blocks.isBlocked(provider, providerKey, index, blockScope)) return false;
 				if (candidate.usage === null) return false;
 				if (planGate && planGate(candidate.usage) === false) return false;
 				return true;
@@ -1370,12 +1364,19 @@ export class CredentialSelector {
 		// unenforced and the pin is not known-ineligible) so an active session never
 		// silently migrates accounts mid-conversation; blocked, exhausted, or
 		// known-ineligible pins still fall through to the ranked sibling.
-		if (hasPlanRequirement && sessionPreferredCandidate > 0 && !pinEvictedAfterPreflight) {
-			const preferred = candidates[sessionPreferredCandidate]!;
-			const planEligibility = planGate?.(preferred.usage);
-			if (planEligibility === true || (!enforcePlanRequirement && planEligibility !== false)) {
-				candidates.splice(sessionPreferredCandidate, 1);
-				candidates.unshift(preferred);
+		if (
+			hasPlanRequirement &&
+			preferredCandidate !== undefined &&
+			!preflightFailures.has(preferredCandidate) &&
+			!pinEvictedAfterPreflight
+		) {
+			const preferredIndex = candidates.indexOf(preferredCandidate);
+			if (preferredIndex > 0) {
+				const planEligibility = planGate?.(preferredCandidate.usage);
+				if (planEligibility === true || (!enforcePlanRequirement && planEligibility !== false)) {
+					candidates.splice(preferredIndex, 1);
+					candidates.unshift(preferredCandidate);
+				}
 			}
 		}
 
@@ -1419,9 +1420,12 @@ export class CredentialSelector {
 				if (reason) throw new AIError.MissingApiKeyError(provider, reason);
 			}
 			for (const candidate of pass.allowBlocked ? lastResortCandidates : candidates) {
-				const candidateId = this.#credentialIdAt(provider, candidate.selection.index);
+				const candidateId = selectionIds.get(candidate.selection);
 				if (mode.kind === "live-usage" && candidateId !== undefined) mode.attemptedCredentialIds.add(candidateId);
 				if (preflightFailures.has(candidate)) continue;
+				const index = currentIndex(candidate.selection);
+				if (index === -1) continue;
+				candidate.selection.index = index;
 				const candidateAccountKey = oauthAccountKey(candidate.selection.credential);
 				if (pass.enforceAccounts && (candidateAccountKey === undefined || !accountIds?.has(candidateAccountKey)))
 					continue;
@@ -1445,9 +1449,7 @@ export class CredentialSelector {
 				if (credentialId === undefined) continue;
 				// A dead grant makes `tryOAuth` re-resolve onto a sibling, whose own
 				// verdict that inner pass already attached.
-				const servedByCandidate =
-					resolved.credentialId !== undefined &&
-					resolved.credentialId === this.#deps.pool.entries(provider)[candidate.selection.index]?.id;
+				const servedByCandidate = resolved.credentialId !== undefined && resolved.credentialId === candidateId;
 				return servedByCandidate && candidate.serviceTierOffered !== undefined
 					? { ...resolved, credentialId, serviceTierOffered: candidate.serviceTierOffered }
 					: { ...resolved, credentialId };
@@ -1471,6 +1473,26 @@ export class CredentialSelector {
 		credentialId: number,
 	): boolean {
 		return this.#rebindOAuthSelection(this.#reloadProviderRows(provider), selection, credentialId);
+	}
+
+	/** Save a refreshed credential to the selection's row and follow the row if its index moved. */
+	#saveRefreshedSelection(
+		provider: string,
+		selection: { index: number },
+		credentialId: number | undefined,
+		updated: OAuthCredential,
+	): void {
+		const id = credentialId ?? this.#deps.pool.entries(provider)[selection.index]?.id;
+		if (id === undefined) return;
+		try {
+			const index = this.#deps.pool.replaceById(provider, id, updated);
+			if (index !== -1) selection.index = index;
+		} catch (error) {
+			// The refresher already stored any token it exchanged, so a locked store
+			// must not hold back the one in hand. The next request saves again.
+			if (!isSqliteBusyError(error)) throw error;
+			logger.debug("OAuth credential not saved: store is busy", { provider, credentialId: id });
+		}
 	}
 
 	/** Re-list one provider's active rows and adopt them in the pool. */
@@ -1499,8 +1521,14 @@ export class CredentialSelector {
 	}
 
 	/** Back off the row that failed, even if the pool changed while refresh was in flight. */
-	#blockFailedRefresh(provider: Provider, providerKey: string, credentialId: number | undefined): void {
-		if (credentialId === undefined) return;
+	#blockFailedRefresh(
+		provider: Provider,
+		providerKey: string,
+		credentialId: number | undefined,
+		error: unknown,
+	): void {
+		// A locked local store says nothing about the account, and every process shares the block.
+		if (credentialId === undefined || isSqliteBusyError(error)) return;
 		const index = this.#deps.pool.entries(provider).findIndex(entry => entry.id === credentialId);
 		if (index === -1) return;
 		this.#deps.blocks.mark(
@@ -1661,13 +1689,7 @@ export class CredentialSelector {
 				: await getOAuthApiKey(provider, { [provider]: refreshed });
 			if (!result) return undefined;
 			const updated = mergeRefreshedCredential(selection.credential, result.newCredentials);
-			if (credentialId !== undefined) {
-				const idx = this.#deps.pool.replaceById(provider, credentialId, updated);
-				if (idx !== -1) selection.index = idx;
-			} else {
-				const rowId = this.#credentialIdAt(provider, selection.index);
-				if (rowId !== undefined) this.#deps.pool.replaceById(provider, rowId, updated);
-			}
+			this.#saveRefreshedSelection(provider, selection, credentialId, updated);
 			if ((checkUsage && !allowBlocked) || hasPlanRequirement) {
 				const sameAccount = selection.credential.accountId === updated.accountId;
 				if (!usageChecked || !sameAccount) {
@@ -1747,7 +1769,7 @@ export class CredentialSelector {
 				}
 			} else if (!isAbandonedRefresh(error)) {
 				usageOptions.onTransientRefreshFailure?.(error);
-				this.#blockFailedRefresh(provider, providerKey, credentialId);
+				this.#blockFailedRefresh(provider, providerKey, credentialId, error);
 			}
 		}
 
@@ -1886,11 +1908,16 @@ export class CredentialSelector {
 		options: AuthApiKeyOptions & { selection: AuthCredentialSelectionPolicy },
 	): Promise<AuthApiKeySelectionResult> {
 		const selection = options.selection;
+		if (selection.eligibleCredentialIds.length === 0) return { ok: false, reason: "no_eligible_credential" };
+		await this.#deps.pool.adoptExternalChanges(provider);
 		const strategy = this.#deps.strategies(provider);
 		const blockScope = strategy?.blockScope?.({ modelId: options.modelId });
 		const attemptedCredentialIds = new Set<number>();
 		const liveCredentialIds = eligibleSelectionCredentialIds(this.#deps.pool, provider, selection);
-		if (liveCredentialIds.length === 0) return { ok: false, reason: "no_eligible_credential" };
+		if (liveCredentialIds.length === 0) {
+			if (this.#deps.pool.isSealed(provider)) throw new AIError.SealedCredentialError(provider);
+			return { ok: false, reason: "no_eligible_credential" };
+		}
 		// A transient OAuth refresh failure on one row must not end the walk: the
 		// next eligible row may still serve. It is rethrown only when none did.
 		let transientRefreshFailure: AIError.OAuthRefreshUnavailableError | undefined;
@@ -1960,9 +1987,13 @@ export class CredentialSelector {
 		if (transientRefreshFailure) throw transientRefreshFailure;
 
 		const remainingLiveIds = eligibleSelectionCredentialIds(this.#deps.pool, provider, selection);
-		if (remainingLiveIds.length === 0) return { ok: false, reason: "no_eligible_credential" };
+		if (remainingLiveIds.length === 0) {
+			if (this.#deps.pool.isSealed(provider)) throw new AIError.SealedCredentialError(provider);
+			return { ok: false, reason: "no_eligible_credential" };
+		}
 		const retryAtMs = this.#selectionBlockedRetryAtMs(provider, remainingLiveIds, blockScope);
 		if (retryAtMs !== undefined) return { ok: false, reason: "all_eligible_blocked", retryAtMs };
+		if (this.#deps.pool.isSealed(provider)) throw new AIError.SealedCredentialError(provider);
 		return { ok: false, reason: "no_eligible_credential" };
 	}
 }

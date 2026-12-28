@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [19.8.15] - 2026-12-27
+
+### Fixed
+
+- Fixed a delay in the `omp stats` dashboard on macOS: new requests from active sessions now appear within about a second instead of taking up to five minutes ([#24433](https://github.com/can1357/oh-my-pi/pull/24433) by [@will-bogusz](https://github.com/will-bogusz)).
+
 ## [19.8.13] - 2026-12-24
 
 ### Fixed
@@ -291,6 +297,7 @@
 ### Changed
 
 - Sync progress events now carry `fileOffset`/`fileBytes`, and the progress bar shows intra-file byte progress while a large transcript is being ingested.
+
 ## [18.1.3] - 2026-09-02
 
 ### Changed
