@@ -32,7 +32,7 @@ index 285bd0e..6044fbb 100644
  					label: "provider prefix",
  					options: { model: { showProvider: true } },
 diff --git a/packages/coding-agent/src/modes/interactive/status-line.ts b/packages/coding-agent/src/modes/interactive/status-line.ts
-index e6a0a3d..c99da35 100644
+index 35c6f7c..13d244a 100644
 --- a/packages/coding-agent/src/modes/interactive/status-line.ts
 +++ b/packages/coding-agent/src/modes/interactive/status-line.ts
 @@ -726,6 +726,10 @@ export class SessionStatusLine implements StatusLineModel {

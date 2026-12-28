@@ -1465,21 +1465,26 @@ index 6b570d0..089356c 100644
  		await seed(["cached-A", "cached-B", "cached-C"], PROVIDER, access => ({ accountId: access }));
 diff --git a/packages/ai/test/auth-storage-selection-policy.test.ts b/packages/ai/test/auth-storage-selection-policy.test.ts
 new file mode 100644
-index 0000000..a3eff9b
+index 0000000..0276fd0
 --- /dev/null
 +++ b/packages/ai/test/auth-storage-selection-policy.test.ts
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,904 @@
 +import { Database } from "bun:sqlite";
 +import { afterEach, beforeEach, describe, expect, setSystemTime, test, vi } from "bun:test";
++import * as path from "node:path";
++import * as vault from "@oh-my-pi/pi-ai/auth/credential-cipher";
 +import {
 +	type AuthCredential,
 +	type AuthCredentialSelectionPolicy,
 +	AuthStorage,
++	type OAuthCredential,
 +	SqliteAuthCredentialStore,
 +} from "@oh-my-pi/pi-ai/auth-storage";
++import * as AIError from "@oh-my-pi/pi-ai/error";
 +import { registerOAuthProvider, unregisterOAuthProviders } from "@oh-my-pi/pi-ai/registry/oauth";
 +import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
 +import type { CredentialRankingStrategy, UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
++import { TempDir } from "@oh-my-pi/pi-utils";
 +import { withEnv } from "./helpers";
 +
 +const SOURCE = "auth-storage-selection-policy-test";
@@ -1533,12 +1538,12 @@ index 0000000..a3eff9b
 +	};
 +}
 +
-+function usageReport(accountId: string, usedFraction: number): UsageReport {
++function usageReport(accountId: string, usedFraction: number, planType = "pro"): UsageReport {
 +	return {
 +		provider: CUSTOM_PROVIDER,
 +		fetchedAt: Date.now(),
 +		limits: [usageLimit(usedFraction, WEEK_MS)],
-+		metadata: { accountId, email: `${accountId}@example.com`, planType: "pro" },
++		metadata: { accountId, email: `${accountId}@example.com`, planType },
 +	};
 +}
 +
@@ -1561,6 +1566,10 @@ index 0000000..a3eff9b
 +		const rankingStrategy: CredentialRankingStrategy = {
 +			findWindowLimits(report) {
 +				return { primary: report.limits[0] };
++			},
++			planGate(context) {
++				if (context.modelId !== "gated-model") return undefined;
++				return report => (report === null ? undefined : report.metadata?.planType === "pro");
 +			},
 +			windowDefaults: { primaryMs: HOUR_MS, secondaryMs: WEEK_MS },
 +		};
@@ -2077,6 +2086,291 @@ index 0000000..a3eff9b
 +				selection: policy("failover", [invalidRow.id, validRow.id], "invalid-pool"),
 +			}),
 +		).resolves.toMatchObject({ ok: true, credential: { credentialId: validRow.id, apiKey: "access-valid" } });
++	});
++
++	test("least-used keeps serving the lowest-usage account when an earlier OAuth login is revoked during preflight", async () => {
++		await storage.credentials.set(CUSTOM_PROVIDER, [
++			oauthCredential("revoked", {
++				accountId: "revoked",
++				refresh: "refresh-invalid",
++				expires: Date.now() - HOUR_MS,
++			}),
++			oauthCredential("other", { accountId: "other" }),
++			oauthCredential("healthy", { accountId: "healthy" }),
++		]);
++		const [revokedRow, otherRow, healthyRow] = store.listAuthCredentials(CUSTOM_PROVIDER);
++		if (!revokedRow || !otherRow || !healthyRow) throw new Error("expected seeded rows");
++		usageByAccount.set("revoked", usageReport("revoked", 0.05));
++		usageByAccount.set("other", usageReport("other", 0.9));
++		usageByAccount.set("healthy", usageReport("healthy", 0.1));
++
++		// Put `healthy` at the last index so disabling `revoked` during preflight shifts
++		// `healthy`'s live pool index out of bounds of its pre-preflight snapshot index.
++		const leastUsed = policy("least-used", [revokedRow.id, otherRow.id, healthyRow.id], "least-revoked-sibling");
++		await expect(
++			storage.resolveApiKeySelection(CUSTOM_PROVIDER, "least-revoked", { selection: leastUsed }),
++		).resolves.toMatchObject({
++			ok: true,
++			credential: {
++				credentialId: healthyRow.id,
++				apiKey: "access-healthy",
++				oauthIdentity: { accountId: "healthy" },
++			},
++		});
++	});
++
++	test("plan-gated failover target mode handles a non-zero-ranked session sticky after filtering", async () => {
++		const now = Date.now();
++		vi.useFakeTimers();
++		setSystemTime(new Date(now));
++		try {
++			await storage.credentials.set(CUSTOM_PROVIDER, [
++				oauthCredential("primary", { accountId: "primary" }),
++				oauthCredential("secondary", { accountId: "secondary" }),
++			]);
++			const [primaryRow, secondaryRow] = store.listAuthCredentials(CUSTOM_PROVIDER);
++			if (!primaryRow || !secondaryRow) throw new Error("expected seeded rows");
++			usageByAccount.set("primary", usageReport("primary", 0.1, "pro"));
++			usageByAccount.set("secondary", usageReport("secondary", 0.9, "pro"));
++			const failover = policy("failover", [primaryRow.id, secondaryRow.id], "plan-target-pool");
++
++			// Pin the session onto secondaryRow while primaryRow is blocked.
++			await storage.limits.markReached(CUSTOM_PROVIDER, "plan-target", {
++				credentialId: primaryRow.id,
++				retryAfterMs: 1_000,
++				selection: failover,
++			});
++			await expect(
++				storage.resolveApiKeySelection(CUSTOM_PROVIDER, "plan-target", {
++					modelId: "gated-model",
++					selection: failover,
++				}),
++			).resolves.toMatchObject({ ok: true, credential: { credentialId: secondaryRow.id } });
++
++			// Once primaryRow unblocks, failover targets primaryRow while the session sticky
++			// is ranked at index 1 in the unfiltered candidate list; target filtering leaves 1 item.
++			setSystemTime(new Date(now + 1_001));
++			await expect(
++				storage.resolveApiKeySelection(CUSTOM_PROVIDER, "plan-target", {
++					modelId: "gated-model",
++					selection: failover,
++				}),
++			).resolves.toMatchObject({
++				ok: true,
++				credential: { credentialId: primaryRow.id, apiKey: "access-primary" },
++			});
++		} finally {
++			setSystemTime();
++			vi.useRealTimers();
++		}
++	});
++
++	test("plan-gated least-used live-usage mode does not crash or promote the wrong sibling after filtering", async () => {
++		const now = Date.now();
++		vi.useFakeTimers();
++		setSystemTime(new Date(now));
++		try {
++			await storage.credentials.set(CUSTOM_PROVIDER, [
++				oauthCredential("revoked", {
++					accountId: "revoked",
++					refresh: "refresh-invalid",
++					expires: now - HOUR_MS,
++				}),
++				oauthCredential("best", { accountId: "best" }),
++				oauthCredential("mid", { accountId: "mid" }),
++				oauthCredential("high", { accountId: "high" }),
++				oauthCredential("sticky-free", { accountId: "sticky-free" }),
++			]);
++			const [revokedRow, bestRow, midRow, highRow, stickyFreeRow] = store.listAuthCredentials(CUSTOM_PROVIDER);
++			if (!revokedRow || !bestRow || !midRow || !highRow || !stickyFreeRow) {
++				throw new Error("expected seeded rows");
++			}
++			const leastUsed = policy(
++				"least-used",
++				[revokedRow.id, bestRow.id, midRow.id, highRow.id, stickyFreeRow.id],
++				"plan-live-usage-pool",
++			);
++
++			// First establish a session sticky on stickyFreeRow on an ungated model.
++			usageByAccount.set("revoked", usageReport("revoked", 0.9, "pro"));
++			usageByAccount.set("best", usageReport("best", 0.8, "pro"));
++			usageByAccount.set("mid", usageReport("mid", 0.7, "pro"));
++			usageByAccount.set("high", usageReport("high", 0.6, "pro"));
++			usageByAccount.set("sticky-free", usageReport("sticky-free", 0.01, "free"));
++			await expect(
++				storage.resolveApiKeySelection(CUSTOM_PROVIDER, "plan-live", { selection: leastUsed }),
++			).resolves.toMatchObject({ ok: true, credential: { credentialId: stickyFreeRow.id } });
++
++			// Switch to the plan-gated model with fresh usage: stickyFreeRow fails target mode
++			// because of its plan, then live-usage filters out stickyFreeRow and revokedRow
++			// (leaving 3 pro candidates while pre-filter sessionPreferredCandidate was >= 3).
++			usageByAccount.set("revoked", usageReport("revoked", 0.05, "pro"));
++			usageByAccount.set("best", usageReport("best", 0.1, "pro"));
++			usageByAccount.set("mid", usageReport("mid", 0.5, "pro"));
++			usageByAccount.set("high", usageReport("high", 0.85, "pro"));
++			usageByAccount.set("sticky-free", usageReport("sticky-free", 0.9, "free"));
++			setSystemTime(new Date(now + 7 * 60_000));
++
++			await expect(
++				storage.resolveApiKeySelection(CUSTOM_PROVIDER, "plan-live", {
++					modelId: "gated-model",
++					selection: leastUsed,
++				}),
++			).resolves.toMatchObject({
++				ok: true,
++				credential: { credentialId: bestRow.id, apiKey: "access-best" },
++			});
++		} finally {
++			setSystemTime();
++			vi.useRealTimers();
++		}
++	});
++});
++
++describe("AuthStorage sealed credentials with explicit selection policy", () => {
++	let dir: TempDir;
++	let dbPath: string;
++	let auth: AuthStorage | undefined;
++	let nowMs: number;
++	const cipher = new vault.CredentialCipher(new Uint8Array(32).fill(7));
++	const foreignCipher = new vault.CredentialCipher(new Uint8Array(32).fill(9));
++
++	const sealedBase: OAuthCredential = {
++		type: "oauth",
++		access: "access-sealed-initial",
++		refresh: "refresh-sealed-initial",
++		expires: Date.now() + HOUR_MS,
++		accountId: "account-sealed",
++		email: "sealed@example.com",
++	};
++	const sealedRefreshed: OAuthCredential = {
++		...sealedBase,
++		access: "access-sealed-refreshed",
++		refresh: "refresh-sealed-refreshed",
++	};
++
++	/** Opens a store while the vault is locked, seeds a row, then lets a peer encrypt/seal it. */
++	async function seedAndSealByPeer(): Promise<number> {
++		const sessionStore = await SqliteAuthCredentialStore.open(dbPath, { encrypt: true });
++		auth = new AuthStorage(sessionStore);
++		await auth.credentials.set(CUSTOM_PROVIDER, [{ ...sealedBase, expires: nowMs + HOUR_MS }]);
++		const rowId = sessionStore.listAuthCredentials(CUSTOM_PROVIDER)[0]!.id;
++		const peer = new SqliteAuthCredentialStore(new Database(dbPath), { cipher, encrypt: true });
++		peer.updateAuthCredential(rowId, { ...sealedRefreshed, expires: nowMs + HOUR_MS });
++		peer.close();
++		return rowId;
++	}
++
++	beforeEach(() => {
++		dir = TempDir.createSync("pi-auth-selection-sealed-");
++		dbPath = path.join(dir.path(), "agent.db");
++		nowMs = Date.now();
++		vi.spyOn(Date, "now").mockImplementation(() => nowMs);
++		registerOAuthProvider({
++			id: CUSTOM_PROVIDER,
++			name: "Selection Policy Sealed Provider",
++			sourceId: SOURCE,
++			async login() {
++				return { access: "login", refresh: "login", expires: nowMs + HOUR_MS };
++			},
++			async refreshToken(credentials) {
++				return credentials;
++			},
++			getApiKey(credentials) {
++				return credentials.access;
++			},
++		});
++	});
++
++	afterEach(() => {
++		unregisterOAuthProviders(SOURCE);
++		auth?.close();
++		auth = undefined;
++		vi.restoreAllMocks();
++		dir.removeSync();
++	});
++
++	test("locked vault rejects with SealedCredentialError, keys.get returns undefined, empty allowlist returns no_eligible_credential, and unlocking recovers", async () => {
++		const load = vi.spyOn(vault, "loadCredentialCipher").mockResolvedValue(undefined);
++		const rowId = await seedAndSealByPeer();
++		const selected = policy("failover", [rowId], "sealed-pool");
++
++		// Empty allowlist must neither prompt the vault nor throw SealedCredentialError.
++		load.mockClear();
++		await expect(
++			auth!.resolveApiKeySelection(CUSTOM_PROVIDER, "empty-sealed", {
++				selection: policy("failover", [], "empty-sealed-pool"),
++			}),
++		).resolves.toEqual({ ok: false, reason: "no_eligible_credential" });
++		expect(load).not.toHaveBeenCalled();
++
++		const selErr = await auth!
++			.resolveApiKeySelection(CUSTOM_PROVIDER, "locked", { selection: selected })
++			.catch((caught: unknown) => caught);
++		expect(selErr).toBeInstanceOf(AIError.SealedCredentialError);
++
++		const reqErr = await auth!.keys
++			.getWithCredential(CUSTOM_PROVIDER, "locked", { selection: selected })
++			.catch((caught: unknown) => caught);
++		expect(reqErr).toBeInstanceOf(AIError.SealedCredentialError);
++
++		expect(await auth!.keys.get(CUSTOM_PROVIDER, "locked", { selection: selected })).toBeUndefined();
++
++		// Unlocking the vault recovers and serves the peer-sealed refreshed token.
++		load.mockResolvedValue(cipher);
++		nowMs += 60_000;
++		await expect(auth!.resolveApiKeySelection(CUSTOM_PROVIDER, "unlocked", { selection: selected })).resolves.toEqual(
++			{
++				ok: true,
++				credential: {
++					apiKey: "access-sealed-refreshed",
++					credentialId: rowId,
++					credentialType: "oauth",
++					source: "oauth",
++					oauthIdentity: { accountId: "account-sealed" },
++				},
++			},
++		);
++	});
++
++	test("foreign vault key rejects explicit selection with SealedCredentialError", async () => {
++		const load = vi.spyOn(vault, "loadCredentialCipher").mockResolvedValue(undefined);
++		const rowId = await seedAndSealByPeer();
++		load.mockResolvedValue(foreignCipher);
++
++		const err = await auth!
++			.resolveApiKeySelection(CUSTOM_PROVIDER, "foreign", {
++				selection: policy("failover", [rowId], "foreign-sealed-pool"),
++			})
++			.catch((caught: unknown) => caught);
++		expect(err).toBeInstanceOf(AIError.SealedCredentialError);
++	});
++
++	test("blocked openable sibling alongside a sealed row still reports all_eligible_blocked", async () => {
++		vi.spyOn(vault, "loadCredentialCipher").mockResolvedValue(undefined);
++		const sessionStore = await SqliteAuthCredentialStore.open(dbPath, { encrypt: true });
++		auth = new AuthStorage(sessionStore);
++		await auth.credentials.set(CUSTOM_PROVIDER, [
++			{ ...sealedBase, expires: nowMs + HOUR_MS },
++			apiKeyCredential("openable-key", "login"),
++		]);
++		const [oauthRow, apiRow] = sessionStore.listAuthCredentials(CUSTOM_PROVIDER);
++		if (!oauthRow || !apiRow) throw new Error("expected both rows");
++		const peer = new SqliteAuthCredentialStore(new Database(dbPath), { cipher, encrypt: true });
++		peer.updateAuthCredential(oauthRow.id, { ...sealedRefreshed, expires: nowMs + HOUR_MS });
++		peer.close();
++
++		const mixed = policy("failover", [oauthRow.id, apiRow.id], "sealed-plus-blocked-api");
++		await auth.limits.markReached(CUSTOM_PROVIDER, "mixed-sealed", {
++			credentialId: apiRow.id,
++			retryAfterMs: 30_000,
++			selection: mixed,
++		});
++		const result = await auth.resolveApiKeySelection(CUSTOM_PROVIDER, "mixed-sealed", { selection: mixed });
++		expect(result.ok).toBe(false);
++		if (result.ok) throw new Error("expected all_eligible_blocked");
++		expect(result.reason).toBe("all_eligible_blocked");
++		expect(result.retryAtMs).toBeGreaterThan(nowMs);
 +	});
 +});
 diff --git a/packages/ai/test/auth-storage-selection-provider-disabled.test.ts b/packages/ai/test/auth-storage-selection-provider-disabled.test.ts

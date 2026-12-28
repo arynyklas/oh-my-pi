@@ -1,9 +1,9 @@
 {
-	"base": "v19.8.14",
-	"baseCommit": "b5d5c0788df0edc83b960a1765eae2158de9b53e",
+	"base": "v19.8.15",
+	"baseCommit": "104132af441ab8eeff2c08f724d4a9b84228667e",
 	"head": "HEAD",
-	"headCommit": "f273f9a0102112823e3aa67fbd2b3d61aa336b6c",
-	"generated": "2026-12-24T15:03:38.759Z",
+	"headCommit": "d9d176681744677c8b24f2933823bd0a92bc376f",
+	"generated": "2026-12-28T06:34:01.405Z",
 	"excluded": [
 		"bun.lock",
 		"fork-patches/"
@@ -86,6 +86,7 @@
 				"packages/stats/src/parser.ts",
 				"packages/stats/src/sync-worker.ts",
 				"packages/stats/test/fork-dedup.test.ts",
+				"packages/stats/test/live-external-writes.test.ts",
 				"packages/stats/test/parser-large-session.test.ts",
 				"packages/stats/test/priority-premium-requests.test.ts",
 				"packages/stats/test/reply-links.test.ts"

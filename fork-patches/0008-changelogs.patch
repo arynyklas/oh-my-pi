@@ -1,11 +1,22 @@
 diff --git a/packages/ai/CHANGELOG.md b/packages/ai/CHANGELOG.md
-index 8fc13ea..dae431c 100644
+index c9e445c..0a59ac2 100644
 --- a/packages/ai/CHANGELOG.md
 +++ b/packages/ai/CHANGELOG.md
-@@ -2,6 +2,119 @@
+@@ -2,6 +2,130 @@
  
  ## [Unreleased]
  
++## [19.8.15-fork.1] - 2026-12-28
++
++### Changed
++
++- Re-based the fork onto upstream v19.8.15; kept the fork's default-account/priority pins, selection policies, post-upload Anthropic connection-loss retry cap, and per-request proxy hooks alongside upstream's sealed-credential unlock/error reporting (`SealedCredentialError`), SQLite-busy refresh handling, and revoked-sibling row rebinding.
++
++### Fixed
++
++- `CredentialSelector.resolveOAuthMode` now resolves candidate row IDs, live-usage block checks, `servedByCandidate` attribution, and plan-gated sticky promotion by durable snapshot ID / post-filter candidate identity rather than pre-preflight positional indices.
++- Explicit `AuthCredentialSelectionPolicy` resolution now adopts external/unlocked credentials (`adoptExternalChanges(provider)`) and surfaces `SealedCredentialError` when a non-empty eligible pool has no usable row because stored logins are sealed.
++
 +## [19.8.14-fork.1] - 2026-12-24
 +
 +### Changed
@@ -119,23 +130,29 @@ index 8fc13ea..dae431c 100644
 +- Gateway routes for every non-chat modality now resolve credentials through the caller's account pool: `resolveGatewayApiKey` and `buildGatewayApiKeyResolver` take the request's boot options and honour the `credentialScope` the router installs, so an ACL denial, an empty pool, and pool-scoped rotation behave the same on `/v1/embeddings` as on `/v1/chat/completions`.
 +- ACL rules accept the new `systemone`, `images`, `speech`, `transcriptions`, `embeddings`, `rerank`, and `video` route families.
 +
- ## [19.8.13] - 2026-12-24
+ ## [19.8.15] - 2026-12-27
  
- ### Added
-@@ -2259,3 +2372,5 @@
- - Fixed OpenAI-compatible completions hosts that stream content then terminate with the `[DONE]` sentinel while omitting (or `null`ing) `finish_reason` failing every turn with `OpenAI completions stream closed before a finish_reason was received`; a `[DONE]`-terminated stream now finalizes as a clean stop and only a genuine transport EOF (no `[DONE]`, no finish reason) surfaces the incomplete-stream error ([#9433](https://github.com/can1357/oh-my-pi/issues/9433)).
+ ### Breaking Changes
+@@ -2249,3 +2373,5 @@
+ - Fixed auth-broker background activity keeping processes alive unnecessarily, so unused broker-backed auth storage now parks automatically and no longer prevents CLI exit.
  
- Older entries are archived in [packages/ai/CHANGELOG.md@91b24ee6f394](https://github.com/can1357/oh-my-pi/blob/91b24ee6f394676c2333933404f0638949773c22/packages/ai/CHANGELOG.md).
+ Older entries are archived in [packages/ai/CHANGELOG.md@07e803d02b1e](https://github.com/can1357/oh-my-pi/blob/07e803d02b1e022f69794096f379b1c23bd60826/packages/ai/CHANGELOG.md).
 +
 +Older fork entries are archived in [packages/ai/CHANGELOG.md@98ee86c3c7bd](https://github.com/arynyklas/oh-my-pi/blob/98ee86c3c7bd4dddc726cb32463c87c6ca14818c/packages/ai/CHANGELOG.md).
 diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
-index cd7ad04..b41569f 100644
+index fa37db2..59e6fd4 100644
 --- a/packages/coding-agent/CHANGELOG.md
 +++ b/packages/coding-agent/CHANGELOG.md
-@@ -2,6 +2,160 @@
+@@ -2,6 +2,166 @@
  
  ## [Unreleased]
  
++## [19.8.15-fork.1] - 2026-12-28
++
++### Changed
++
++- Re-based the fork onto upstream v19.8.15.
++
 +## [19.8.14-fork.1] - 2026-12-24
 +
 +### Changed
@@ -290,12 +307,12 @@ index cd7ad04..b41569f 100644
 +
 +- Re-based the fork onto upstream v18.2.9, whose TUI components moved into `@oh-my-pi/pi-tui`. The gateway connection-profile editor is now injected into the settings selector and the status line resolves the active-account chip through its host, so both keep working from the relocated components.
 +
- ## [19.8.14] - 2026-12-24
+ ## [19.8.15] - 2026-12-27
  
  ### Added
-@@ -1418,3 +1572,5 @@
- - In RPC mode, a client that stops reading stdout can no longer fill the disk or keep the process from exiting: the output spool holds at most 128 MiB of undelivered output, and shutdown gives up on pending output after 30 seconds without progress, exiting with code `1` ([#21437](https://github.com/can1357/oh-my-pi/pull/21437) by [@Xytronix](https://github.com/Xytronix))
+@@ -1420,3 +1580,5 @@
+ - Fixed Node and Bun programs run from the bash tool in an interactive Windows session reporting `process.connected` as `true`, because they inherited omp's restart-supervisor IPC channel ([#21748](https://github.com/can1357/oh-my-pi/issues/21748))
  
- Older entries are archived in [packages/coding-agent/CHANGELOG.md@b3ffba5ac9eb](https://github.com/can1357/oh-my-pi/blob/b3ffba5ac9ebaf7f7ac98e713e3e11ba8275fd95/packages/coding-agent/CHANGELOG.md).
+ Older entries are archived in [packages/coding-agent/CHANGELOG.md@f7fed99e52fb](https://github.com/can1357/oh-my-pi/blob/f7fed99e52fbb940cd8f0ea1543ed966e6448afc/packages/coding-agent/CHANGELOG.md).
 +
 +Older fork entries are archived in [packages/coding-agent/CHANGELOG.md@98ee86c3c7bd](https://github.com/arynyklas/oh-my-pi/blob/98ee86c3c7bd4dddc726cb32463c87c6ca14818c/packages/coding-agent/CHANGELOG.md).

@@ -112,7 +112,7 @@ index b83bdcf..39a0d87 100644
  			const trimmed = truncateToWidth(line, columns - 1);
  			stream.write(`\r${trimmed.padEnd(lastWidth)}`);
 diff --git a/packages/coding-agent/src/cli/usage-cli.ts b/packages/coding-agent/src/cli/usage-cli.ts
-index 130ab4d..c394ec5 100644
+index a7d21aa..82c4ee0 100644
 --- a/packages/coding-agent/src/cli/usage-cli.ts
 +++ b/packages/coding-agent/src/cli/usage-cli.ts
 @@ -63,7 +63,11 @@ import {
@@ -186,7 +186,7 @@ index 130ab4d..c394ec5 100644
  			insertAt++;
  		}
  	}
-@@ -644,8 +655,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
+@@ -634,8 +645,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
  	if (summary.type !== "oauth") return false;
  	if (/^(replaced by|deleted by user)/i.test(summary.cause)) return false;
  
@@ -202,7 +202,7 @@ index 130ab4d..c394ec5 100644
  	const summaryEmail = summary.email?.toLowerCase();
  	const summaryAccountId = summary.accountId?.toLowerCase();
  	const summaryOrgId = summary.orgId?.toLowerCase();
-@@ -669,10 +685,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
+@@ -659,10 +675,13 @@ function isActionableDisable(summary: DisabledCredentialSummary, activeAccounts:
  		if (summaryEmail && accountEmail && summaryEmail === accountEmail) return true;
  		if (summaryAccountId && accountAccountId && summaryAccountId === accountAccountId) return true;
  
@@ -219,7 +219,7 @@ index 130ab4d..c394ec5 100644
  	});
  
  	return !matchesActive;
-@@ -920,6 +939,7 @@ export function formatUsageBreakdown(
+@@ -910,6 +929,7 @@ export function formatUsageBreakdown(
  	disabled: DisabledCredentialSummary[] = [],
  	policyOptions?: UsagePolicyDiagnosticsOptions,
  	resetOptions?: UsageResetExpiryOptions,
@@ -227,7 +227,7 @@ index 130ab4d..c394ec5 100644
  ): string {
  	const displayReports = collapseSharedUsageReports(reports);
  	const reportsByProvider = new Map<string, UsageReport[]>();
-@@ -967,10 +987,12 @@ export function formatUsageBreakdown(
+@@ -957,10 +977,12 @@ export function formatUsageBreakdown(
  		lines.push(
  			`${chalk.bold.cyan(providerDisplayName(provider))} ${chalk.dim(`— ${accountCount} ${accountCount === 1 ? "account" : "accounts"}`)}`,
  		);
@@ -242,7 +242,7 @@ index 130ab4d..c394ec5 100644
  
  		const limitRowKey = createLimitRowKey(providerReports);
  		const providerLimitTemplates = collectProviderLimitTemplates(providerReports, limitRowKey);
-@@ -978,7 +1000,7 @@ export function formatUsageBreakdown(
+@@ -968,7 +990,7 @@ export function formatUsageBreakdown(
  		const labelWidth = Math.max(
  			0,
  			...providerLimitTemplates.map(template => template.title.length),
@@ -251,7 +251,7 @@ index 130ab4d..c394ec5 100644
  		);
  
  		providerReports.forEach((report, index) => {
-@@ -1962,8 +1984,36 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
+@@ -1952,8 +1974,36 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
  			settings,
  			accounts: provider => authStorage.oauth.accounts(provider),
  		};
@@ -374,10 +374,10 @@ index 6e363f4..6f14560 100644
  		const disabled = [tombstone(50, "oauth refresh failed: token endpoint said no", { email: "last@example.test" })];
  		const text = breakdown([], [], { disabled });
 diff --git a/packages/stats/CHANGELOG.md b/packages/stats/CHANGELOG.md
-index 9b8552e..aebb010 100644
+index d715630..a8afe56 100644
 --- a/packages/stats/CHANGELOG.md
 +++ b/packages/stats/CHANGELOG.md
-@@ -284,6 +284,13 @@
+@@ -290,6 +290,14 @@
  - Fixed requests whose timestamp could not be recovered being reported as free usage: they now count as unpriced (`N/A`) rather than `$0`, in both the aggregates and the per-request list, and an existing database re-parses its sessions once so rows stored before this change are repaired.
  - Fixed the trace summary showing `$0` instead of `N/A` for legacy scheduled requests that omit their token total: the total is derived from the token buckets before classifying unpriced usage.
  
@@ -388,11 +388,12 @@ index 9b8552e..aebb010 100644
 +### Changed
 +
 +- Sync progress events now carry `fileOffset`/`fileBytes`, and the progress bar shows intra-file byte progress while a large transcript is being ingested.
++
  ## [18.1.3] - 2026-09-02
  
  ### Changed
 diff --git a/packages/stats/src/aggregator.ts b/packages/stats/src/aggregator.ts
-index f4a5037..0ba01b4 100644
+index 5b4dec2..3d76fde 100644
 --- a/packages/stats/src/aggregator.ts
 +++ b/packages/stats/src/aggregator.ts
 @@ -86,7 +86,8 @@ export async function withStatsSyncLock<T>(dbPath: string, fn: () => Promise<T>)
@@ -416,7 +417,7 @@ index f4a5037..0ba01b4 100644
  }
  
  export interface SyncOptions {
-@@ -299,6 +304,28 @@ async function orderForIngest(files: string[]): Promise<string[]> {
+@@ -309,6 +314,28 @@ async function orderForIngest(files: string[]): Promise<string[]> {
  	return ranked.map(entry => entry.file);
  }
  
@@ -445,7 +446,7 @@ index f4a5037..0ba01b4 100644
  async function syncAllSessionsLocked(
  	opts?: SyncOptions,
  ): Promise<{ processed: number; files: number; reconcile: boolean }> {
-@@ -313,14 +340,14 @@ async function syncAllSessionsLocked(
+@@ -323,14 +350,14 @@ async function syncAllSessionsLocked(
  	let completed = 0;
  	let cursor = 0;
  	let reconcile = false;
@@ -462,7 +463,7 @@ index f4a5037..0ba01b4 100644
  		completed++;
  		opts?.onProgress?.({
  			current: completed,
-@@ -328,21 +355,45 @@ async function syncAllSessionsLocked(
+@@ -338,21 +365,45 @@ async function syncAllSessionsLocked(
  			processed: totalProcessed,
  			changes: totalChanges,
  			sessionFile,
@@ -512,7 +513,7 @@ index f4a5037..0ba01b4 100644
  	};
  
  	const finish = () => {
-@@ -364,15 +415,7 @@ async function syncAllSessionsLocked(
+@@ -374,15 +425,7 @@ async function syncAllSessionsLocked(
  		}
  	};
  
@@ -529,7 +530,7 @@ index f4a5037..0ba01b4 100644
  		if (index >= metadataEnd) {
  			const batch = files.slice(index, index + SYNC_METADATA_FILES);
  			const offsets = getFileOffsets(batch);
-@@ -393,7 +436,9 @@ async function syncAllSessionsLocked(
+@@ -403,7 +446,9 @@ async function syncAllSessionsLocked(
  		// Capture the position before awaiting: another worker can start the next metadata batch.
  		const metadataIndex = index - metadataStart;
  		const { fileStats, stored } = (await metadata)[metadataIndex];
@@ -540,7 +541,7 @@ index f4a5037..0ba01b4 100644
  		const replayFile = replay || stored?.parserState?.replayPending === true;
  		if (
  			!replayFile &&
-@@ -402,10 +447,12 @@ async function syncAllSessionsLocked(
+@@ -412,10 +457,12 @@ async function syncAllSessionsLocked(
  			stored.parserState.size === fileStats.size &&
  			matchesSessionFile(stored.parserState, fileStats)
  		) {
@@ -554,7 +555,7 @@ index f4a5037..0ba01b4 100644
  		const unknownIdentity = stored !== undefined && !stored.parserState;
  		const fromOffset = unknownIdentity ? 0 : (stored?.offset ?? 0);
  		let result: ParseSessionResult;
-@@ -413,6 +460,7 @@ async function syncAllSessionsLocked(
+@@ -423,6 +470,7 @@ async function syncAllSessionsLocked(
  			result = await parse(sessionFile, fromOffset, stored?.parserState, replayFile);
  		} catch (error) {
  			// One transcript the OS refuses to read (antivirus lock, permissions) must not fail the whole history.
@@ -562,7 +563,7 @@ index f4a5037..0ba01b4 100644
  			if (!(error instanceof Error && "code" in error && typeof error.code === "string")) throw error;
  			deferReplay(sessionFile, stored);
  			logger.warn("Skipping unreadable session file in stats sync", {
-@@ -420,30 +468,76 @@ async function syncAllSessionsLocked(
+@@ -430,30 +478,76 @@ async function syncAllSessionsLocked(
  				code: error.code,
  				error: error.message,
  			});
@@ -654,7 +655,7 @@ index f4a5037..0ba01b4 100644
  		pendingRows +=
  			result.stats.length +
  			result.userStats.length +
-@@ -464,17 +558,19 @@ async function syncAllSessionsLocked(
+@@ -474,17 +568,19 @@ async function syncAllSessionsLocked(
  		if (files.every(file => offsets.get(file)?.parserState)) requestedWorkers = 1;
  	}
  	if (requestedWorkers === 1) {
@@ -676,7 +677,7 @@ index f4a5037..0ba01b4 100644
  			}
  		}
  		return finish();
-@@ -487,18 +583,19 @@ async function syncAllSessionsLocked(
+@@ -497,18 +593,19 @@ async function syncAllSessionsLocked(
  	// Each lane spawns its worker on its first real parse, so unchanged transcripts cost no worker.
  	async function drain(): Promise<void> {
  		let handle: WorkerHandle | null = null;
@@ -705,7 +706,7 @@ index f4a5037..0ba01b4 100644
  		} catch (error) {
  			failed = true;
 diff --git a/packages/stats/src/db.ts b/packages/stats/src/db.ts
-index 6b1abb9..85d2395 100644
+index bf6f026..4b56227 100644
 --- a/packages/stats/src/db.ts
 +++ b/packages/stats/src/db.ts
 @@ -476,6 +476,11 @@ function initializeStatsDatabase(database: Database): void {
@@ -733,7 +734,7 @@ index 6b1abb9..85d2395 100644
  	parserState?: SessionParserState;
  }
  
-@@ -1282,7 +1293,12 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
+@@ -1293,7 +1304,12 @@ export function applySessionParseResults(sessions: ParsedSession[]): {
  			upsertSpotlightNeeds(parsedRows(writes, result => result.spotlight.needs));
  		for (const { sessionFile, result } of sessions) {
  			if (result.parserState) {
@@ -1612,6 +1613,29 @@ index d921a42..51a6c5f 100644
  		});
  		try {
  			await syncAllSessions({ workers: 1, files: [parentFile, forkFile] });
+diff --git a/packages/stats/test/live-external-writes.test.ts b/packages/stats/test/live-external-writes.test.ts
+index 1df8e85..d731e91 100644
+--- a/packages/stats/test/live-external-writes.test.ts
++++ b/packages/stats/test/live-external-writes.test.ts
+@@ -1,7 +1,6 @@
+ import { Database } from "bun:sqlite";
+ import { afterEach, describe, expect, it, vi } from "bun:test";
+ import * as fs from "node:fs";
+-import * as fsPromises from "node:fs/promises";
+ import * as path from "node:path";
+ import { getRecentRequests } from "@oh-my-pi/omp-stats/db";
+ import { StatsLive } from "@oh-my-pi/omp-stats/live";
+@@ -124,8 +123,9 @@ describe("StatsLive external writes", () => {
+ 			fs.appendFileSync(file, reply("a2"));
+ 			const later = fs.statSync(file).mtimeMs / 1000 + 1;
+ 			fs.utimesSync(file, later, later);
++			// Fork's chunked scanner reads via Bun.file().slice().bytes() rather than fsPromises.open.
+ 			const read = vi
+-				.spyOn(fsPromises, "open")
++				.spyOn(Object.getPrototypeOf(Bun.file(file)) as Bun.BunFile, "bytes")
+ 				.mockRejectedValueOnce(Object.assign(new Error("EIO"), { code: "EIO" }));
+ 			await syncOnce(live, () => vi.advanceTimersByTime(1_000));
+ 			expect(read).toHaveBeenCalledTimes(1);
 diff --git a/packages/stats/test/parser-large-session.test.ts b/packages/stats/test/parser-large-session.test.ts
 index 88b5875..9f55a99 100644
 --- a/packages/stats/test/parser-large-session.test.ts

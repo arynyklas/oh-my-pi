@@ -11,7 +11,7 @@ index 3347027..490230a 100644
  /result
  /result-*
 diff --git a/docs/models.md b/docs/models.md
-index bf0e1fb..55f8809 100644
+index 3096218..abc9c96 100644
 --- a/docs/models.md
 +++ b/docs/models.md
 @@ -532,6 +532,16 @@ A configured `kind`, explicit or implied by a runner API, outranks the bundled c
@@ -40,7 +40,7 @@ index bf0e1fb..55f8809 100644
  - `imageInputDecoder`: `stb` only. Set this on a custom model or `modelOverrides` entry when the serving backend uses an STB-compatible image decoder that cannot accept WebP; OMP converts attached and historical WebP images before provider dispatch.
  - `imageCountBudget`: positive integer. Set this on a custom model or `modelOverrides` entry to state how many images one request to its host may carry. It replaces the catalog budget, which is `fallbackImageCountBudget` (default 5) for a provider no catalog rule names. A gateway in front of a vendor with a higher limit needs it: once a session holds more images than the budget, OMP drops the oldest ones, which changes the cached prompt prefix.
  - `snapcompactShape`: `{ variant, frameSize? }`. Set this on a custom model or `modelOverrides` entry to choose the snapcompact frame shape its archive pages use, in place of the shape OMP picks for the model line. `variant` is a `snapcompact.shape` value other than `auto` (for example `11on16-bw`); `frameSize` is the frame edge in px, an integer from 64 to 2576, and defaults to the variant's own. The `snapcompact.shape` setting, when not `auto`, still wins, the frame is still shrunk to the host's `image-max-edge`, and billing estimates still follow the model.
-@@ -948,6 +958,8 @@ derives each model's `api` from the entry's `supported_endpoint_types`:
+@@ -950,6 +960,8 @@ derives each model's `api` from the entry's `supported_endpoint_types`:
  - contains `"openai"` -> `api: openai-completions` (routes via `/v1/chat/completions`)
  - otherwise -> falls back to provider-level `api`, or `openai-completions` when it is omitted
  
@@ -486,7 +486,7 @@ index d8a4430..35a6eb9 100644
  		}
  		return inherited;
 diff --git a/packages/ai/src/auth/cascade.ts b/packages/ai/src/auth/cascade.ts
-index 56c536c..d74f9e2 100644
+index 673c941..2caf0d7 100644
 --- a/packages/ai/src/auth/cascade.ts
 +++ b/packages/ai/src/auth/cascade.ts
 @@ -17,13 +17,17 @@ import { type CredentialBlocks, providerTypeKey, serviceTierBlockScope } from ".
@@ -516,7 +516,7 @@ index 56c536c..d74f9e2 100644
  	/** LimitsApi.rotate, injected to avoid a cascade↔rotation import cycle. */
  	rotate: LimitsApi["rotate"];
  	/** Learns a resolved key's unknown account billing mode in the background (GitHub Copilot). */
-@@ -381,26 +386,34 @@ export class KeyCascade implements KeysApi {
+@@ -382,27 +387,35 @@ export class KeyCascade implements KeysApi {
  		sessionId?: string,
  		options?: AuthApiKeyOptions,
  	): Promise<ResolvedApiKey | undefined> {
@@ -550,17 +550,19 @@ index 56c536c..d74f9e2 100644
 -	 * OAuth accounts and throws {@link AIError.MissingApiKeyError} when none
 -	 * can serve or a config key (a models.yml `apiKey`, often for a proxy
 -	 * `baseUrl`) owns the provider, rather than using any other credential.
--	 * A transient OAuth refresh failure resolves `undefined`, so availability
--	 * probes move on to their next candidate; request paths use
+-	 * A transient OAuth refresh failure or a login that cannot be decrypted
+-	 * resolves `undefined`, so availability probes move on to their next
+-	 * candidate; request paths use
 +	 * Delegates to {@link resolveApiKeySelection} so the durable-row journaling,
 +	 * default-account fallover notices, selection-policy restriction, and
 +	 * `sessions.restrict` account pools apply to every resolve path, not only the
-+	 * gateway's. A transient OAuth refresh failure resolves `undefined`, so
-+	 * availability probes move on to their next candidate; request paths use
++	 * gateway's. A transient OAuth refresh failure or a login that cannot be
++	 * decrypted resolves `undefined`, so availability probes move on to their
++	 * next candidate; request paths use
  	 * {@link KeyCascade.getWithCredential}, which surfaces it.
  	 */
  	async get(provider: string, sessionId?: string, options?: AuthApiKeyOptions): Promise<string | undefined> {
-@@ -451,16 +464,24 @@ export class KeyCascade implements KeysApi {
+@@ -457,16 +470,24 @@ export class KeyCascade implements KeysApi {
  	}
  
  	/** A key with no stored row behind it, flagged while it is refused the request's service tier. */
@@ -591,7 +593,7 @@ index 56c536c..d74f9e2 100644
  	}
  
  	/** Pin a chosen stored API key to the session and resolve its bearer. */
-@@ -470,14 +491,20 @@ export class KeyCascade implements KeysApi {
+@@ -476,14 +497,20 @@ export class KeyCascade implements KeysApi {
  		options: AuthApiKeyOptions | undefined,
  		sessionBasis: SessionCredential | undefined,
  		{ selection, serviceTierUnavailable }: StoredApiKeyChoice,
@@ -619,7 +621,7 @@ index 56c536c..d74f9e2 100644
  	}
  
  	/**
-@@ -492,7 +519,7 @@ export class KeyCascade implements KeysApi {
+@@ -498,7 +525,7 @@ export class KeyCascade implements KeysApi {
  		sessionId: string | undefined,
  		options: AuthApiKeyOptions | undefined,
  		sessionBasis: SessionCredential | undefined,
@@ -628,7 +630,7 @@ index 56c536c..d74f9e2 100644
  		const tierScope = serviceTierBlockScope(options?.serviceTier, options?.modelId);
  		if (tierScope === undefined) return undefined;
  		const loginKey = await this.#deps.selector.selectServiceTierApiKey(
-@@ -502,10 +529,11 @@ export class KeyCascade implements KeysApi {
+@@ -508,10 +535,11 @@ export class KeyCascade implements KeysApi {
  			credential => credential.source === "login" && !this.isKeylessFallback(provider, credential),
  		);
  		if (loginKey) {
@@ -641,7 +643,7 @@ index 56c536c..d74f9e2 100644
  		}
  
  		const envKey = getEnvApiKey(provider);
-@@ -513,7 +541,7 @@ export class KeyCascade implements KeysApi {
+@@ -519,7 +547,7 @@ export class KeyCascade implements KeysApi {
  			// As on the ordinary environment path: the request is not
  			// OAuth-authenticated, so the session's OAuth pin must not attribute it.
  			if (sessionId) this.#deps.affinity.forget(provider, sessionId);
@@ -650,7 +652,7 @@ index 56c536c..d74f9e2 100644
  		}
  
  		const storedKey = await this.#deps.selector.selectServiceTierApiKey(
-@@ -522,28 +550,51 @@ export class KeyCascade implements KeysApi {
+@@ -528,28 +556,52 @@ export class KeyCascade implements KeysApi {
  			options,
  			credential => credential.source !== "login" && !this.isKeylessFallback(provider, credential),
  		);
@@ -684,8 +686,9 @@ index 56c536c..d74f9e2 100644
 +	 * can serve or a config key (a models.yml `apiKey`, often for a proxy
 +	 * `baseUrl`) owns the provider, rather than using any other credential.
 +	 * Rejects with {@link AIError.OAuthRefreshUnavailableError} when a transient
-+	 * OAuth refresh failure left no other permitted source (request-path
-+	 * semantics, as {@link KeyCascade.getWithCredential}).
++	 * OAuth refresh failure left no other permitted source, and with
++	 * {@link AIError.SealedCredentialError} when the only stored login cannot be
++	 * decrypted (request-path semantics, as {@link KeyCascade.getWithCredential}).
 +	 */
 +	async resolveApiKeySelection(
  		provider: string,
@@ -713,7 +716,7 @@ index 56c536c..d74f9e2 100644
  		}
  
  		// Config override: explicit apiKey pinned in models.yml beats the broker's
-@@ -559,7 +610,7 @@ export class KeyCascade implements KeysApi {
+@@ -565,7 +617,7 @@ export class KeyCascade implements KeysApi {
  		}
  		const configKey = restricted ? undefined : this.#deps.overrides.configKey(provider);
  		if (configKey !== undefined) {
@@ -722,7 +725,7 @@ index 56c536c..d74f9e2 100644
  		}
  
  		// Precedence: a deliberate OAuth/login credential wins, then an explicit env var,
-@@ -592,15 +643,40 @@ export class KeyCascade implements KeysApi {
+@@ -598,15 +650,40 @@ export class KeyCascade implements KeysApi {
  			const { credentialId, credential } = oauthResolved;
  			if (tierPreferring && options?.recordAffinity !== false && credentialId !== undefined) {
  				const index = this.#deps.pool.entries(provider).findIndex(entry => entry.id === credentialId);
@@ -769,7 +772,7 @@ index 56c536c..d74f9e2 100644
  			};
  		}
  		if (restricted) {
-@@ -619,17 +695,22 @@ export class KeyCascade implements KeysApi {
+@@ -626,17 +703,22 @@ export class KeyCascade implements KeysApi {
  		if (loginApiKey) return this.#useStoredApiKey(provider, sessionId, options, sessionBasis, loginApiKey);
  
  		// Past OAuth: the session sticky (if any) is stale — the request authenticates via
@@ -797,10 +800,10 @@ index 56c536c..d74f9e2 100644
  		const storedApiKey = await this.#selectStoredApiKey(
  			provider,
  			sessionId,
-@@ -638,7 +719,36 @@ export class KeyCascade implements KeysApi {
- 		);
- 		if (storedApiKey) return this.#useStoredApiKey(provider, sessionId, options, sessionBasis, storedApiKey);
- 		if (oauthRefreshFailure) throw oauthRefreshFailure;
+@@ -649,7 +731,36 @@ export class KeyCascade implements KeysApi {
+ 		if (!getProviderDefinition(provider)?.allowsMissingApiKey && this.#deps.pool.isSealed(provider)) {
+ 			throw new AIError.SealedCredentialError(provider);
+ 		}
 -		return undefined;
 +
 +		return { ok: false, reason: "no_credential" };
@@ -835,7 +838,7 @@ index 56c536c..d74f9e2 100644
  	}
  
  	/**
-@@ -650,15 +760,24 @@ export class KeyCascade implements KeysApi {
+@@ -661,15 +772,24 @@ export class KeyCascade implements KeysApi {
  	 * - step (c) `lastChance` → rotate to a sibling and re-resolve, unless quota exhaustion has no sibling.
  	 *
  	 * Used by web-search providers and other consumers that hold a KeyCascade
@@ -864,7 +867,7 @@ index 56c536c..d74f9e2 100644
  			provenance.record(resolved);
  			return resolved;
  		};
-@@ -674,6 +793,7 @@ export class KeyCascade implements KeysApi {
+@@ -685,6 +805,7 @@ export class KeyCascade implements KeysApi {
  					baseUrl,
  					signal,
  					apiKey: previousKey,
@@ -1426,10 +1429,10 @@ index 0000000..5390254
 +	}
 +}
 diff --git a/packages/ai/src/auth/pool.ts b/packages/ai/src/auth/pool.ts
-index ad46c63..e938ac0 100644
+index e608879..a4207a2 100644
 --- a/packages/ai/src/auth/pool.ts
 +++ b/packages/ai/src/auth/pool.ts
-@@ -397,6 +397,8 @@ export class CredentialPool implements CredentialsApi {
+@@ -402,6 +402,8 @@ export class CredentialPool implements CredentialsApi {
  	#cache(provider: string, stored: StoredCredential[], localMutation = true): void {
  		const credentials = providerPauseReason(provider) === undefined ? stored : [];
  		const current = this.#data.get(provider) ?? [];
@@ -1438,7 +1441,7 @@ index ad46c63..e938ac0 100644
  		if (storedCredentialArraysEqual(current, credentials)) return;
  		const trackedBearerFingerprints = this.#oauthBearerFingerprints.get(provider);
  		if (trackedBearerFingerprints) {
-@@ -414,6 +416,11 @@ export class CredentialPool implements CredentialsApi {
+@@ -419,6 +421,11 @@ export class CredentialPool implements CredentialsApi {
  			this.#data.set(provider, credentials);
  		}
  		this.bump("credentials", localMutation);
@@ -1493,7 +1496,7 @@ index 095d0ed..b3c22c1 100644
  	// Short-window guard: candidates whose primary (e.g. 5h) window is
  	// nearly exhausted rank behind cool ones regardless of drain urgency —
 diff --git a/packages/ai/src/auth/rotation.ts b/packages/ai/src/auth/rotation.ts
-index 0e249fd..4e884c4 100644
+index 7d45861..f417781 100644
 --- a/packages/ai/src/auth/rotation.ts
 +++ b/packages/ai/src/auth/rotation.ts
 @@ -24,8 +24,10 @@ import type { KeyOverrides } from "./cascade";
@@ -1756,7 +1759,7 @@ index 0e249fd..4e884c4 100644
  			provider,
  			providerKey,
 diff --git a/packages/ai/src/auth/select.ts b/packages/ai/src/auth/select.ts
-index bf97246..0548022 100644
+index eb59c9f..ff5eebf 100644
 --- a/packages/ai/src/auth/select.ts
 +++ b/packages/ai/src/auth/select.ts
 @@ -5,8 +5,8 @@ import type { Provider } from "../types";
@@ -2067,7 +2070,7 @@ index bf97246..0548022 100644
 @@ -766,17 +841,38 @@ export class CredentialSelector {
  		options?: AuthApiKeyOptions,
  	): Promise<OAuthResolutionResult | undefined> {
- 		await this.#deps.pool.adoptExternalChanges();
+ 		await this.#deps.pool.adoptExternalChanges(provider);
 -		const stored = this.#deps.pool
 -			.credentials(provider)
 -			.map((credential, index) => ({ credential, index }))
@@ -2297,7 +2300,7 @@ index bf97246..0548022 100644
  					.map((selection): OAuthCandidate => {
  						const usage = selection.index === sessionPreferredIndex ? (sessionPreferredUsage ?? null) : null;
  						const currentIndex = this.#currentCredentialIndex(provider, credentialIds, selection.index);
-@@ -1000,7 +1174,10 @@ export class CredentialSelector {
+@@ -1002,7 +1176,10 @@ export class CredentialSelector {
  			});
  		};
  		const pinEvictedBeforePreflight = automaticPinWouldBeEvicted(false);
@@ -2308,7 +2311,7 @@ index bf97246..0548022 100644
  			!hasPlanRequirement &&
  			sessionPreferredCandidate > 0 &&
  			(!shouldRank || sessionPinIsExplicit || (sessionPreferredIsWarm && !pinEvictedBeforePreflight))
-@@ -1011,10 +1188,15 @@ export class CredentialSelector {
+@@ -1013,10 +1190,15 @@ export class CredentialSelector {
  		// Step (b) of the auth-retry policy: when `forceRefresh` is set, re-mint
  		// the session-preferred credential (or the first candidate when no
  		// session preference exists yet) even if its cached token still looks
@@ -2328,7 +2331,7 @@ index bf97246..0548022 100644
  		// Candidate IDs were captured before ranking. Their synchronous rebinds
  		// share one provider re-list; resyncs after refresh await re-read the store.
  		let preflightRows: StoredAuthCredential[] | undefined;
-@@ -1058,7 +1240,7 @@ export class CredentialSelector {
+@@ -1060,7 +1242,7 @@ export class CredentialSelector {
  					candidate.selection.credential = latestCredential;
  					return;
  				}
@@ -2337,16 +2340,7 @@ index bf97246..0548022 100644
  				try {
  					// Hand the refresher a stale clone (expires:0) so its
  					// not-yet-expired short-circuit doesn't suppress the forced
-@@ -1090,7 +1272,7 @@ export class CredentialSelector {
- 						const idx = this.#deps.pool.replaceById(provider, credentialId, updated);
- 						if (idx !== -1) candidate.selection.index = idx;
- 					} else {
--						const rowId = this.#deps.pool.entries(provider)[candidate.selection.index]?.id;
-+						const rowId = this.#credentialIdAt(provider, candidate.selection.index);
- 						if (rowId !== undefined) this.#deps.pool.replaceById(provider, rowId, updated);
- 					}
- 				} catch (error) {
-@@ -1108,8 +1290,8 @@ export class CredentialSelector {
+@@ -1104,8 +1286,8 @@ export class CredentialSelector {
  						// A dead grant discovered during preflight must be disabled here too —
  						// the final candidate pass below skips every `preflightFailures` entry,
  						// so if this branch only blocked the row (like the transient case), the
@@ -2357,7 +2351,7 @@ index bf97246..0548022 100644
  						const outcome = await this.#deps.refresher.disableDefinitiveFailure(
  							provider,
  							credentialId,
-@@ -1144,6 +1326,7 @@ export class CredentialSelector {
+@@ -1140,6 +1322,7 @@ export class CredentialSelector {
  
  		const pinEvictedAfterPreflight = automaticPinWouldBeEvicted(true);
  		if (
@@ -2365,21 +2359,19 @@ index bf97246..0548022 100644
  			!hasPlanRequirement &&
  			preferredCandidate !== undefined &&
  			!preflightFailures.has(preferredCandidate) &&
-@@ -1163,6 +1346,22 @@ export class CredentialSelector {
+@@ -1159,6 +1342,20 @@ export class CredentialSelector {
  		// by allowing the normal candidate fallback to attempt the request.
  		const enforcePlanRequirement =
  			hasPlanRequirement && candidates.some(candidate => planGate?.(candidate.usage) === true);
 +		if (mode.kind === "target") {
-+			candidates = candidates.filter(
-+				candidate => this.#credentialIdAt(provider, candidate.selection.index) === mode.credentialId,
-+			);
++			candidates = candidates.filter(candidate => selectionIds.get(candidate.selection) === mode.credentialId);
 +		} else if (mode.kind === "live-usage") {
 +			// Least-used rotation only trusts what a fresh report vouched for: a
 +			// row with no usage data or a spent meter must not serve this pass.
 +			candidates = candidates.filter(candidate => {
-+				const credentialId = this.#credentialIdAt(provider, candidate.selection.index);
-+				if (credentialId === undefined) return false;
-+				if (this.#deps.blocks.isBlocked(provider, providerKey, candidate.selection.index, blockScope)) return false;
++				const index = currentIndex(candidate.selection);
++				if (index === -1) return false;
++				if (this.#deps.blocks.isBlocked(provider, providerKey, index, blockScope)) return false;
 +				if (candidate.usage === null) return false;
 +				if (planGate && planGate(candidate.usage) === false) return false;
 +				return true;
@@ -2388,7 +2380,29 @@ index bf97246..0548022 100644
  
  		// Plan-gated models rank on every resolve to re-verify account tiers,
  		// so the drain-urgency order can flip between two eligible accounts as their
-@@ -1180,19 +1379,32 @@ export class CredentialSelector {
+@@ -1167,28 +1364,48 @@ export class CredentialSelector {
+ 		// unenforced and the pin is not known-ineligible) so an active session never
+ 		// silently migrates accounts mid-conversation; blocked, exhausted, or
+ 		// known-ineligible pins still fall through to the ranked sibling.
+-		if (hasPlanRequirement && sessionPreferredCandidate > 0 && !pinEvictedAfterPreflight) {
+-			const preferred = candidates[sessionPreferredCandidate]!;
+-			const planEligibility = planGate?.(preferred.usage);
+-			if (planEligibility === true || (!enforcePlanRequirement && planEligibility !== false)) {
+-				candidates.splice(sessionPreferredCandidate, 1);
+-				candidates.unshift(preferred);
++		if (
++			hasPlanRequirement &&
++			preferredCandidate !== undefined &&
++			!preflightFailures.has(preferredCandidate) &&
++			!pinEvictedAfterPreflight
++		) {
++			const preferredIndex = candidates.indexOf(preferredCandidate);
++			if (preferredIndex > 0) {
++				const planEligibility = planGate?.(preferredCandidate.usage);
++				if (planEligibility === true || (!enforcePlanRequirement && planEligibility !== false)) {
++					candidates.splice(preferredIndex, 1);
++					candidates.unshift(preferredCandidate);
++				}
  			}
  		}
  
@@ -2431,16 +2445,16 @@ index bf97246..0548022 100644
  
  		let checkPoolExhaustion = this.#deps.affinity.isRestricted(provider, sessionId);
  		for (const pass of passes) {
-@@ -1207,6 +1419,8 @@ export class CredentialSelector {
+@@ -1203,6 +1420,8 @@ export class CredentialSelector {
  				if (reason) throw new AIError.MissingApiKeyError(provider, reason);
  			}
  			for (const candidate of pass.allowBlocked ? lastResortCandidates : candidates) {
-+				const candidateId = this.#credentialIdAt(provider, candidate.selection.index);
++				const candidateId = selectionIds.get(candidate.selection);
 +				if (mode.kind === "live-usage" && candidateId !== undefined) mode.attemptedCredentialIds.add(candidateId);
  				if (preflightFailures.has(candidate)) continue;
- 				const candidateAccountKey = oauthAccountKey(candidate.selection.credential);
- 				if (pass.enforceAccounts && (candidateAccountKey === undefined || !accountIds?.has(candidateAccountKey)))
-@@ -1222,18 +1436,21 @@ export class CredentialSelector {
+ 				const index = currentIndex(candidate.selection);
+ 				if (index === -1) continue;
+@@ -1221,18 +1440,19 @@ export class CredentialSelector {
  					rankingContext,
  					blockScope,
  					blockScopes,
@@ -2453,9 +2467,10 @@ index bf97246..0548022 100644
 +				if (credentialId === undefined) continue;
  				// A dead grant makes `tryOAuth` re-resolve onto a sibling, whose own
  				// verdict that inner pass already attached.
- 				const servedByCandidate =
- 					resolved.credentialId !== undefined &&
- 					resolved.credentialId === this.#deps.pool.entries(provider)[candidate.selection.index]?.id;
+-				const servedByCandidate =
+-					resolved.credentialId !== undefined &&
+-					resolved.credentialId === this.#deps.pool.entries(provider)[candidate.selection.index]?.id;
++				const servedByCandidate = resolved.credentialId !== undefined && resolved.credentialId === candidateId;
  				return servedByCandidate && candidate.serviceTierOffered !== undefined
 -					? { ...resolved, serviceTierOffered: candidate.serviceTierOffered }
 -					: resolved;
@@ -2464,7 +2479,7 @@ index bf97246..0548022 100644
  			}
  		}
  
-@@ -1243,6 +1460,11 @@ export class CredentialSelector {
+@@ -1242,6 +1462,11 @@ export class CredentialSelector {
  		return undefined;
  	}
  
@@ -2476,7 +2491,7 @@ index bf97246..0548022 100644
  	#syncOAuthSelectionFromStore(
  		provider: string,
  		selection: { credential: OAuthCredential; index: number },
-@@ -1346,7 +1568,27 @@ export class CredentialSelector {
+@@ -1371,7 +1596,27 @@ export class CredentialSelector {
  			!allowBlocked &&
  			this.#deps.blocks.isBlocked(provider, providerKey, selection.index, blockScopes ?? blockScope)
  		) {
@@ -2505,7 +2520,7 @@ index bf97246..0548022 100644
  		}
  
  		if (!(await this.#prepareOAuthCredentialForRequest(provider, selection, options))) {
-@@ -1362,7 +1604,7 @@ export class CredentialSelector {
+@@ -1387,7 +1632,7 @@ export class CredentialSelector {
  		// resynced selection.index from the store. A concurrent disable during the
  		// usage/refresh awaits below can shift positional indices, so every later
  		// refresh / persist / CAS-disable addresses the row by this stable id.
@@ -2514,16 +2529,7 @@ index bf97246..0548022 100644
  
  		const planGate = providedPlanGate ?? this.#deps.strategies(provider)?.planGate?.({ modelId: options?.modelId });
  		const hasPlanRequirement = planGate !== undefined;
-@@ -1423,7 +1665,7 @@ export class CredentialSelector {
- 				const idx = this.#deps.pool.replaceById(provider, credentialId, updated);
- 				if (idx !== -1) selection.index = idx;
- 			} else {
--				const rowId = this.#deps.pool.entries(provider)[selection.index]?.id;
-+				const rowId = this.#credentialIdAt(provider, selection.index);
- 				if (rowId !== undefined) this.#deps.pool.replaceById(provider, rowId, updated);
- 			}
- 			if ((checkUsage && !allowBlocked) || hasPlanRequirement) {
-@@ -1442,9 +1684,38 @@ export class CredentialSelector {
+@@ -1461,9 +1706,38 @@ export class CredentialSelector {
  					"oauth",
  					selection.index,
  					usageOptions.sessionBasis,
@@ -2563,7 +2569,7 @@ index bf97246..0548022 100644
  		} catch (error) {
  			const errorMsg = String(error);
  			// Only remove credentials for definitive auth failures
-@@ -1482,4 +1753,216 @@ export class CredentialSelector {
+@@ -1501,4 +1775,225 @@ export class CredentialSelector {
  
  		return undefined;
  	}
@@ -2700,11 +2706,16 @@ index bf97246..0548022 100644
 +		options: AuthApiKeyOptions & { selection: AuthCredentialSelectionPolicy },
 +	): Promise<AuthApiKeySelectionResult> {
 +		const selection = options.selection;
++		if (selection.eligibleCredentialIds.length === 0) return { ok: false, reason: "no_eligible_credential" };
++		await this.#deps.pool.adoptExternalChanges(provider);
 +		const strategy = this.#deps.strategies(provider);
 +		const blockScope = strategy?.blockScope?.({ modelId: options.modelId });
 +		const attemptedCredentialIds = new Set<number>();
 +		const liveCredentialIds = eligibleSelectionCredentialIds(this.#deps.pool, provider, selection);
-+		if (liveCredentialIds.length === 0) return { ok: false, reason: "no_eligible_credential" };
++		if (liveCredentialIds.length === 0) {
++			if (this.#deps.pool.isSealed(provider)) throw new AIError.SealedCredentialError(provider);
++			return { ok: false, reason: "no_eligible_credential" };
++		}
 +		// A transient OAuth refresh failure on one row must not end the walk: the
 +		// next eligible row may still serve. It is rethrown only when none did.
 +		let transientRefreshFailure: AIError.OAuthRefreshUnavailableError | undefined;
@@ -2774,9 +2785,13 @@ index bf97246..0548022 100644
 +		if (transientRefreshFailure) throw transientRefreshFailure;
 +
 +		const remainingLiveIds = eligibleSelectionCredentialIds(this.#deps.pool, provider, selection);
-+		if (remainingLiveIds.length === 0) return { ok: false, reason: "no_eligible_credential" };
++		if (remainingLiveIds.length === 0) {
++			if (this.#deps.pool.isSealed(provider)) throw new AIError.SealedCredentialError(provider);
++			return { ok: false, reason: "no_eligible_credential" };
++		}
 +		const retryAtMs = this.#selectionBlockedRetryAtMs(provider, remainingLiveIds, blockScope);
 +		if (retryAtMs !== undefined) return { ok: false, reason: "all_eligible_blocked", retryAtMs };
++		if (this.#deps.pool.isSealed(provider)) throw new AIError.SealedCredentialError(provider);
 +		return { ok: false, reason: "no_eligible_credential" };
 +	}
  }
@@ -2864,7 +2879,7 @@ index 0000000..3d44a5c
 +	return selection.eligibleCredentialIds.filter(id => currentIds.has(id));
 +}
 diff --git a/packages/ai/src/auth/types.ts b/packages/ai/src/auth/types.ts
-index 29a32b8..6c5fea4 100644
+index fa18620..5bae4bc 100644
 --- a/packages/ai/src/auth/types.ts
 +++ b/packages/ai/src/auth/types.ts
 @@ -46,6 +46,98 @@ export type AuthCredentialEntry = AuthCredential | AuthCredential[];
@@ -3058,7 +3073,7 @@ index 29a32b8..6c5fea4 100644
  	/** Whether to wait for a briefly blocked sibling; defaults to true. The failed credential is blocked either way. */
  	waitForSibling?: boolean;
  };
-@@ -1088,6 +1201,17 @@ export interface KeysApi {
+@@ -1097,6 +1210,17 @@ export interface KeysApi {
  	 * pinned sessions, and pools that do not rank usage do no work.
  	 */
  	prefetchUsage(provider: string, sessionId?: string, options?: AuthApiKeyOptions): Promise<void>;
@@ -3076,7 +3091,7 @@ index 29a32b8..6c5fea4 100644
  	/**
  	 * Resolve a bearer together with its durable stored credential row id, when known.
  	 * Same precedence as {@link KeysApi.get}, but rejects with
-@@ -1183,7 +1307,10 @@ export interface KeysApi {
+@@ -1193,7 +1317,10 @@ export interface KeysApi {
  	 * Used by web-search providers and other consumers that hold an AuthStorage
  	 * directly (no ModelRegistry in scope).
  	 */
@@ -3113,7 +3128,7 @@ index dd76e69..a114e08 100644
  }
  
 diff --git a/packages/ai/src/providers/anthropic.ts b/packages/ai/src/providers/anthropic.ts
-index e3af18a..b13c933 100644
+index d482ef0..d787305 100644
 --- a/packages/ai/src/providers/anthropic.ts
 +++ b/packages/ai/src/providers/anthropic.ts
 @@ -21,6 +21,7 @@ import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy
@@ -3124,7 +3139,7 @@ index e3af18a..b13c933 100644
  	logger,
  	parseJsonWithRepair,
  	parseStreamingJsonThrottled,
-@@ -1011,6 +1012,23 @@ async function* observeDecodedAnthropicEvents(
+@@ -1053,6 +1054,23 @@ async function* observeDecodedAnthropicEvents(
  
  const PROVIDER_MAX_RETRIES = 10;
  
@@ -3148,7 +3163,7 @@ index e3af18a..b13c933 100644
  /** Idle-timeout multiple pings may extend the deadline without progress (#4900). */
  const PING_PROGRESS_MAX_IDLE_MULTIPLIER = 3;
  
-@@ -1543,6 +1561,10 @@ const streamAnthropicOnce = (
+@@ -1572,6 +1590,10 @@ const streamAnthropicOnce = (
  		let pendingRefusal: { error: AIError.ProviderResponseError; timeline: RefusalTimeline } | undefined;
  		let transportPayload: unknown;
  		let activeAbortTracker = createAbortSourceTracker(options?.signal);
@@ -3159,7 +3174,7 @@ index e3af18a..b13c933 100644
  
  		const onSseEvent = options?.onSseEvent;
  		const rawSseObserver = onSseEvent ? (event: RawSseEvent) => onSseEvent(event, sourceModel) : undefined;
-@@ -3060,9 +3082,16 @@ const streamAnthropicOnce = (
+@@ -3108,9 +3130,16 @@ const streamAnthropicOnce = (
  							!isSchemaMismatch &&
  							beforeContent &&
  							AIError.isProviderRetryableError(streamFailure));
@@ -3177,7 +3192,7 @@ index e3af18a..b13c933 100644
  					providerRetryAttempt++;
  					const backoffDelayMs = calculateAnthropicRetryDelayMs(providerRetryAttempt - 1);
  					// Honor the server's retry hint, but bound it: an over-cap hint surfaces
-@@ -3157,6 +3186,10 @@ const streamAnthropicOnce = (
+@@ -3205,6 +3234,10 @@ const streamAnthropicOnce = (
  			}
  			applyFinalizeResult(output, result);
  			if (!transport) output.errorMessage = maybeAddReplayUnsignedThinkingHint(model, result.message);
@@ -3473,10 +3488,10 @@ index ce0271f..ae4c525 100644
  	readonly getApiKey?: (credentials: OAuthCredentials) => string;
  	/** Forget a removed login's secrets kept outside `agent.db` and revoke it upstream (`sign-out hook=`). */
 diff --git a/packages/ai/src/stream.ts b/packages/ai/src/stream.ts
-index 72320e3..d83944d 100644
+index 5a7f17e..9ceecec 100644
 --- a/packages/ai/src/stream.ts
 +++ b/packages/ai/src/stream.ts
-@@ -1980,6 +1980,7 @@ function mapOptionsForApi<TApi extends Api>(
+@@ -1984,6 +1984,7 @@ function mapOptionsForApi<TApi extends Api>(
  				toolChoice: mapOpenAiToolChoice(options?.toolChoice),
  				serviceTier: options?.serviceTier,
  				preferWebsockets: options?.preferWebsockets,
@@ -3485,7 +3500,7 @@ index 72320e3..d83944d 100644
  				codexAccessPrograms: options?.codexAccessPrograms,
  				reasoningSummary,
 diff --git a/packages/ai/src/types.ts b/packages/ai/src/types.ts
-index 9099259..ed28356 100644
+index 304754c..48c99cc 100644
 --- a/packages/ai/src/types.ts
 +++ b/packages/ai/src/types.ts
 @@ -1208,6 +1208,11 @@ export interface SimpleStreamOptions extends Omit<StreamOptions, "apiKey"> {
@@ -3637,7 +3652,7 @@ index 374d912..f5840b8 100644
  
  	it("keeps caller aborts as aborted instead of retrying them as first-event timeouts", async () => {
 diff --git a/packages/coding-agent/src/thread/services/auth-protocol.ts b/packages/coding-agent/src/thread/services/auth-protocol.ts
-index 2a3c355..2f08376 100644
+index 7ebe889..92f948a 100644
 --- a/packages/coding-agent/src/thread/services/auth-protocol.ts
 +++ b/packages/coding-agent/src/thread/services/auth-protocol.ts
 @@ -12,6 +12,7 @@
@@ -3664,7 +3679,7 @@ index 2a3c355..2f08376 100644
  	DisabledCredentialSummary,
  	InvalidateCredentialMatchingOptions,
  	ListResetCreditsOptions,
-@@ -190,6 +193,10 @@ export type AuthStorageProtocol = {
+@@ -191,6 +194,10 @@ export type AuthStorageProtocol = {
  		[provider: string, sessionId?: string, options?: AuthApiKeyOptions],
  		ResolvedApiKey | undefined
  	>;
@@ -3675,7 +3690,7 @@ index 2a3c355..2f08376 100644
  	"keys.peek": RpcMethod<[provider: string, options?: AuthPeekOptions], string | undefined>;
  	/** `keys.source` with another than the default `env` mode (the availability table holds the default). */
  	"keys.source": RpcMethod<[provider: string, options?: AuthSourceOptions], AuthSource | undefined>;
-@@ -304,6 +311,21 @@ export type AuthStorageProtocol = {
+@@ -305,6 +312,21 @@ export type AuthStorageProtocol = {
  	"blocks.deleteAll": RpcMethod<[credentialId: number], void>;
  
  	setAccountPolicies: RpcMethod<[config: AuthAccountPolicyConfig], void>;
@@ -3698,10 +3713,10 @@ index 2a3c355..2f08376 100644
  
  /**
 diff --git a/packages/coding-agent/src/thread/services/auth-remote.ts b/packages/coding-agent/src/thread/services/auth-remote.ts
-index e230a2d..4d2ecc8 100644
+index 76f4529..7b1c1d6 100644
 --- a/packages/coding-agent/src/thread/services/auth-remote.ts
 +++ b/packages/coding-agent/src/thread/services/auth-remote.ts
-@@ -244,6 +244,7 @@ class RemoteKeys
+@@ -245,6 +245,7 @@ class RemoteKeys
  			get: "call",
  			prefetchUsage: "call",
  			getWithCredential: "call",
@@ -3709,7 +3724,7 @@ index e230a2d..4d2ecc8 100644
  			peek: "call",
  			describe: "callSync",
  			setResolver: "notify",
-@@ -537,7 +538,19 @@ class RemoteBlocks
+@@ -538,7 +539,19 @@ class RemoteBlocks
   * main thread: {@link replaceStore} is refused and {@link close} is a no-op.
   */
  export class RemoteAuthStorageBackend
@@ -3731,10 +3746,10 @@ index e230a2d..4d2ecc8 100644
  {
  	readonly credentials: CredentialsApi;
 diff --git a/packages/coding-agent/src/thread/services/auth.ts b/packages/coding-agent/src/thread/services/auth.ts
-index c8c54c0..5d14d9b 100644
+index bfee962..a1d7850 100644
 --- a/packages/coding-agent/src/thread/services/auth.ts
 +++ b/packages/coding-agent/src/thread/services/auth.ts
-@@ -226,6 +226,8 @@ function serveAuthStorage(state: PeerAuthState): RpcServe<AuthStorage, AuthStora
+@@ -228,6 +228,8 @@ function serveAuthStorage(state: PeerAuthState): RpcServe<AuthStorage, AuthStora
  			storage.keys.prefetchUsage(provider, sessionId, options),
  		"keys.getWithCredential": (storage, provider, sessionId, options) =>
  			storage.keys.getWithCredential(provider, sessionId, options),
@@ -3743,7 +3758,7 @@ index c8c54c0..5d14d9b 100644
  		"keys.peek": (storage, provider, options) => storage.keys.peek(provider, options),
  		"keys.source": (storage, provider, options) => storage.keys.source(provider, options),
  		"keys.availability": (storage, providers) => authAvailability(storage, providers),
-@@ -339,6 +341,20 @@ function serveAuthStorage(state: PeerAuthState): RpcServe<AuthStorage, AuthStora
+@@ -341,6 +343,20 @@ function serveAuthStorage(state: PeerAuthState): RpcServe<AuthStorage, AuthStora
  		"blocks.deleteAll": (storage, credentialId) => storage.blocks.deleteAll(credentialId),
  
  		setAccountPolicies: (storage, config) => storage.setAccountPolicies(config),
